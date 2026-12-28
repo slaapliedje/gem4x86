@@ -277,6 +277,18 @@ LONG xbios_dispatch(const LONG *a)
 	if ((WORD)a[0] == X_CDAUDIO)
 		return cdaudio_xbios(a[1], (ULONG)a[2], (ULONG)a[3], (ULONG)a[4]);
 	switch ((WORD)a[0]) {
+	case X_LOG: {
+		char s[128];
+		const char *from = (const char *)(uintptr_t)a[1];
+		int n = 0;
+		while (n < (int)sizeof s - 1 && from[n]) {
+			s[n] = from[n];
+			n++;
+		}
+		s[n] = 0;
+		kprintf("%s\n", s);
+		return 0;
+	}
 	case X_RANDOM:
 		/* Same generator as TOS: seed * 3141592621 + 1, 24 bits returned. */
 		if (!rnd_seed)

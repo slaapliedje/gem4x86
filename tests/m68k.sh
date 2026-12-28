@@ -178,6 +178,18 @@ if grep -q T68K.TOS "$OUT/TEST.BAT"; then
 	if python3 tests/mbar.py $m-x.png ${m}2-x.png && ! python3 tests/mbar.py $m-w.png > /dev/null; then echo "PASS $cpu-mbar"
 	else echo "FAIL $cpu-mbar"; fails=$((fails + 1)); fi
 
+	# a program that crashes with its menu's memory gone and an hourglass up, and one that just ends with it: the
+	# desktop is whole afterwards, with its arrow
+	mkdir -p "$OUT/bomb" "$OUT/bombe"; cp $T/BOMB68K.PRG "$OUT/bomb/"; cp $T/BOMB68K.PRG "$OUT/bombe/"; echo x > "$OUT/bombe/BOMB68K.BEE"
+	export LEAST=3
+	stage3 bomb "$OUT/bomb" BOMB68K.PRG 8 "" 2 move:300,340 wait:3 shot:w key:ret wait:3 shot:x
+	mtype -i "$img3" ::APP/BOMB68K.OUT > "$OUT/bomb.out" 2>/dev/null
+	stage3 bombe "$OUT/bombe" BOMB68K.PRG 8 "" 2 move:300,340 wait:4 shot:x
+	unset LEAST
+	m=build/test-m68k/gem/$cpu-bomb
+	if [ "$(cat "$OUT/bomb.out")" = menu ] && python3 tests/bomb.py $m-w.png $m-x.png ${m}e-x.png; then echo "PASS $cpu-bomb"
+	else echo "FAIL $cpu-bomb"; fails=$((fails + 1)); fi
+
 	# XGDOS: the same results native and 68000, on both CPUs, and the same PDF
 	if [ -f "build/xgdos/$cpu/XGDOS.PRG" ]; then
 		for t in 68k native mint; do

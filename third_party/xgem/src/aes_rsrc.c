@@ -423,6 +423,9 @@ WORD shel_dispatch(WORD op, WORD *in, WORD *out, void **ain, void **aout)
 #define FS_MAX   256
 #define FS_PATHW 36
 
+#ifdef XGEM_PC
+#define FS_GROW (th_get(app_ws(cur_app()))->look == LK_TOS4 && th_get(app_ws(cur_app()))->is3d ? 2 : 0)
+#endif
 enum { FS_ROOT, FS_TITLE, FS_DIRL, FS_PATH, FS_SELL, FS_FILE, FS_DRVL, FS_LIST,
        FS_CLOSER, FS_MASK, FS_ROW0,
        FS_UP = FS_ROW0 + FS_ROWS, FS_TRACK, FS_KNOB, FS_DOWN,
@@ -561,11 +564,14 @@ static void fs_rows(FSEL *f)
         WORD th = o[FS_TRACK].ob_height, kh = th, ky = 0;
         if (f->n > FS_ROWS) {
             kh = (WORD)((long)th * FS_ROWS / f->n);
-            if (kh < 8) kh = 8;
+            if (kh < 12) kh = 12;
             ky = (WORD)((long)(th - kh) * f->top / (f->n - FS_ROWS));
         }
         o[FS_KNOB].ob_height = kh;
         o[FS_KNOB].ob_y = o[FS_TRACK].ob_y + ky;
+#ifdef XGEM_PC
+        o[FS_KNOB].ob_height -= 2 * FS_GROW; o[FS_KNOB].ob_y += FS_GROW;
+#endif
     }
 }
 
@@ -636,6 +642,15 @@ static void fs_build(FSEL *f, WORD cw, WORD ch, const char *title)
             if (i >= n) { f->drv[i][0] = 0; o[FS_DRV0 + i].ob_flags |= OF_HIDETREE; }
         }
     }
+#ifdef XGEM_PC
+    if (FS_GROW) {                      /* what is 3D is drawn 2 pixels larger: these stand close together */
+        for (i = FS_CLOSER; i < FS_NOBJ; i++)
+            if ((o[i].ob_flags & OF_FL3DMASK) == OF_FL3DACT && i != FS_OK && i != FS_CANCEL) {
+                o[i].ob_x += 2; o[i].ob_width -= 4;
+                if (i != FS_KNOB) { o[i].ob_y += 2; o[i].ob_height -= 4; }
+            }
+    }
+#endif
     (void)dbw;
     mk(o, FS_OK, G_BUTTON, OF_SELECTABLE | OF_EXIT | OF_DEFAULT | OF_FL3DACT, (LONG)"OK", W / 2 - 11 * cw, by, 9 * cw, bh);
     mk(o, FS_CANCEL, G_BUTTON, OF_SELECTABLE | OF_EXIT | OF_FL3DACT, (LONG)"Cancel", W / 2 + 2 * cw, by, 9 * cw, bh);

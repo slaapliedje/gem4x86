@@ -542,6 +542,9 @@ static WORD do_appl_init(AESPB *pb)
     return a->apid;
 }
 
+#ifdef XGEM_PC
+extern const MFORM forms[];                      /* aes_form.c: 0 is the arrow */
+#endif
 void app_cleanup(APP *a, int dead)
 {
     WORD ws = a->ws, apid = a->apid, i;
@@ -589,6 +592,12 @@ void app_cleanup(APP *a, int dead)
     menu_detach_all(apid);
 #endif
     if (w->menu_apid == apid) { w->menu_apid = -1; ws_pick_menu(ws); }
+#ifdef XGEM_PC
+    if (a->mf_cur.mf_nplanes && w->phys) {      /* its pointer (an hourglass, say) goes with it */
+        APP *n = app_by_apid(w->menu_apid);
+        xv_mform(w->phys, n && n != a && n->mf_cur.mf_nplanes ? &n->mf_cur : &forms[0]);
+    }
+#endif
     if (a->vh) vdi_close_handle(a->vh);
     if (!dead) sched_restore(a);        /* appl_exit but still running */
     a->nice_applied = 0;

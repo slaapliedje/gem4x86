@@ -252,6 +252,7 @@ static long mfree(u32 p)
 	settle();
 	if (!blocks_has(p))
 		return __x86_trap1(0x49L, (long)p);
+	trees_gone(p, block_size(p));
 	blocks_drop(p);
 	late = p;
 	late_size = -1;
@@ -301,6 +302,7 @@ static long mshrink(u32 p, u32 size, u32 sp)
 	/* Would it do? Growing is refused, and this is how one finds out. */
 	if (size > block_size(p))
 		return -67;                     /* EGSBF */
+	trees_gone(p + size, block_size(p) - size);
 	late = p;
 	late_size = (long)size;
 	block_resize(p, size);

@@ -77,6 +77,9 @@ build/m68k/test/HI68K.PRG: m68k/test/hi68k.c
 build/m68k/test/MBAR68K.PRG: m68k/test/mbar68k.c
 	@mkdir -p $(@D)
 	$(M68K_CC) -O2 -Wall -o $@ $< -lgem
+build/m68k/test/BOMB68K.PRG: m68k/test/bomb68k.c
+	@mkdir -p $(@D)
+	$(M68K_CC) -O2 -w -o $@ $< -lgem
 build/m68k/test/GDOS68K.PRG: m68k/test/gdos68k.c
 	@mkdir -p $(@D)
 	$(M68K_CC) -O2 -w -o $@ $< -lgem
@@ -111,7 +114,7 @@ $(eval $(call GEM68K_NATIVE,x32))
 test-m68k-build: pc pc64 apps apps64 build/m68k/test/T68K.TOS build/m68k/test/FPU68K.TOS \
            build/m68k/test/LINE68K.PRG build/m68k/test/HOOK68K.PRG build/m68k/test/SCR68K.PRG build/m68k/test/SPEC68K.PRG build/m68k/test/ACC68K.ACC \
            build/m68k/test/GEM68K.PRG build/m68k/i386/GEMX86.PRG build/m68k/x32/GEMX86.PRG \
-           build/m68k/test/TIMER68K.PRG build/m68k/test/TIMERACC.ACC build/m68k/test/MBAR68K.PRG build/m68k/test/HI68K.PRG build/m68k/test/GDOS68K.PRG build/m68k/i386/GDOSX86.PRG build/m68k/x32/GDOSX86.PRG \
+           build/m68k/test/TIMER68K.PRG build/m68k/test/TIMERACC.ACC build/m68k/test/MBAR68K.PRG build/m68k/test/BOMB68K.PRG build/m68k/test/HI68K.PRG build/m68k/test/GDOS68K.PRG build/m68k/i386/GDOSX86.PRG build/m68k/x32/GDOSX86.PRG \
            $(if $(wildcard $(XGDOS)/src/main.c),xgdos)
 test-m68k: test-m68k-build
 	tests/m68k.sh i386

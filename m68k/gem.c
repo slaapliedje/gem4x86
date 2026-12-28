@@ -418,6 +418,7 @@ struct tree {
 	struct spec *sp;
 };
 static struct tree *trees;
+int aes_on;
 static int in_aes;                      /* this program is inside an AES call */
 
 /* Colour icons: the program's CICONBLK and the AES's, from rsrc_load. */
@@ -785,6 +786,29 @@ static void native_aes(int op, int nii, int nio, int nai, int nao, short *ii, sh
 	(void)trap2(200, &pb);
 }
 
+/* The program gives this memory back. Trees in it are no more; on an ST they would stay readable, and AtariWorks takes its
+ * menu off the bar only after its rsrc_free. So the bar and the desktop let go of theirs here, while all is still there. */
+static u32 bar_tree, desk_tree;
+void trees_gone(u32 from, u32 size)
+{
+	short ii[6] = { 0 }, io[8];
+	long ai[2] = { 0, 0 }, ao[2];
+	if (bar_tree && bar_tree - from < size) {
+		native_aes(30, 1, 1, 1, 0, ii, io, ai, ao);
+		bar_tree = 0;
+	}
+	if (desk_tree && desk_tree - from < size) {
+		ii[1] = WF_NEWDESK;
+		native_aes(105, 6, 1, 0, 0, ii, io, ai, ao);
+		desk_tree = 0;
+	}
+	for (struct tree *t = trees; t; t = t->next)
+		if (t->g && t->g - from < size) {
+			t->g = 0;               /* (its copy stays: the AES may know it) */
+			t->kept = 0;
+		}
+}
+
 /* One object's coordinates from characters to pixels, by the AES's rules. */
 static void obfix(u32 g)
 {
@@ -1036,6 +1060,8 @@ static u32 do_aes(u32 pb)
 		return 0;
 	case 111: {
 		u32 b = rl(gg + 14);
+		if (b)
+			trees_gone(b, rw(b) & 4 ? rl(b + rw(b + 34)) : rw(b + 34));
 		ww(gio, b && Mfree((void *)b) == 0);
 		wl(gg + 14, 0);
 		wl(gg + 10, 0);
@@ -1076,6 +1102,12 @@ static u32 do_aes(u32 pb)
 	for (i = 0; i < (int)(sizeof aesargs / sizeof *aesargs); i++)
 		if (aesargs[i].op == op)
 			args = aesargs[i].args;
+	if (op == 30 && c.intin[0] != 1) {      /* menu_bar, off: nobody looks at the tree */
+		args = "";
+		if (!c.intin[0])
+			bar_tree = 0;
+	} else if (op == 30)
+		bar_tree = ga[0];
 	if (op == 78 && c.intin[0] != 255)
 		args = "";                      /* graf_mouse: a form only with 255 */
 	for (i = 0; i < nai; i++)
@@ -1138,6 +1170,8 @@ static u32 do_aes(u32 pb)
 	case 105:                               /* wind_set: a tree's address in two words */
 		if (c.intin[1] == WF_NEWDESK || c.intin[1] == WF_TOOLBAR) {
 			u32 g = (u32)(u16)c.intin[2] << 16 | (u16)c.intin[3];
+			if (c.intin[1] == WF_NEWDESK)
+				desk_tree = g;
 			if (g) {
 				u32 n = (u32)use_tree(&c, g, 0, 1);
 				c.intin[2] = (short)(n >> 16);
@@ -1192,6 +1226,8 @@ static u32 do_aes(u32 pb)
 	else
 		(void)trap2(200, &npb);
 	in_aes--;
+	if (op == 10 || op == 19)
+		aes_on = op == 10 && c.intout[0] >= 0;
 	if (dialog)
 		st_pause(shared ? 2 : 0);
 	if (draws)

@@ -245,6 +245,13 @@ static void default_pen_rgb(const SURFACE *s, WORD pen, WORD *c)
     WORD i;
     if (s->planes == 1) { c[0] = c[1] = c[2] = pen ? 0 : 1000; return; }
     if (s->planes == 2 && pen < 4) { st_to_rgb(defpal4[vdi2hw4[pen]], 0, c); return; }
+#ifdef XGEM_PC
+    if (pen >= 9 && pen < 16) {                 /* as TOS 4 and 5 have them: a middle grey, and the colours, darker */
+        static const UBYTE dark[7] = { 7, 1, 2, 4, 6, 3, 5 };          /* bits: red, green, blue */
+        for (i = 0; i < 3; i++) c[i] = pen == 9 ? 516 : (dark[pen - 9] >> i) & 1 ? 667 : 0;
+        return;
+    }
+#endif
     if (pen < 16) { st_to_rgb(defpal16[vdi2hw16[pen]], 0, c); return; }
     if (pen < 232) {
         WORD k = pen - 16;

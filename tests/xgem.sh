@@ -194,6 +194,18 @@ result toolbar $? $out/tool.txt
 grep -q ^shortcuts $out/look.txt; result shortcuts $? "see build/test-m68k/gem/xgem-g-*.png"
 [ -x "$WATCOM/binl64/wcl" ] && { grep -q ^fullscreen $out/look.txt; result fullscreen $? "see build/test-m68k/gem/xgem-h-*.png"; }
 command -v m68k-atari-mint-gcc > /dev/null && { grep -q ^stscreen $out/look.txt; result stscreen $? "see build/test-m68k/gem/xgem-i-*.png"; }
+# every kind of object with every 3D flag: as a Falcon's AES draws them, to the pixel (the sums are of its pictures)
+mkdir -p $out/OBJS; PATH=$SDK/bin:$PATH i386-tos-gcc -O1 -w -o $out/OBJS/OBJS.PRG tests/xgem/objs.c -lgem > /dev/null
+LEAST=4 timeout 100 tests/gem68.py xgem-j $out/OBJS OBJS.PRG wait:4 shot:0 key:spc wait:1 key:spc wait:1 key:spc wait:1 key:spc wait:1 key:spc wait:1 shot:5 > /dev/null 2>&1
+got=$(python3 - <<'PY'
+import zlib
+from PIL import Image
+for i in (0, 5):
+    im = Image.open("build/test-m68k/gem/xgem-j-%d.png" % i).convert("RGB").crop((16, 36, 624, 464))
+    print("%08x" % zlib.crc32(bytes((p[0] >> 5) * 64 + (p[1] >> 5) * 8 + (p[2] >> 5) & 255 for p in im.getdata())))
+PY
+)
+[ "$(echo $got)" = "0c49a82d d57f88ed" ]; result objects $? "see build/test-m68k/gem/xgem-j-*.png ($(echo $got))"
 mtype -i build/test-m68k/gem/xgem-b.img@@1048576 ::PAIR.TXT 2>/dev/null | tr -d '\r' > $out/pair.txt
 grep -q '^BAD: writing' $out/pair.txt && ! grep -q '^BAD: it let me' $out/pair.txt &&
 	grep -q '^GOOD: my block is as it was' $out/pair.txt &&

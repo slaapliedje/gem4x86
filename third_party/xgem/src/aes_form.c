@@ -20,7 +20,12 @@
 
 /* ---------------------------------------------------------- mouse forms */
 #define MF(xh, yh) xh, yh, 1, 0, 1
-static const MFORM forms[8] = {
+#ifdef XGEM_PC
+const
+#else
+static const
+#endif
+MFORM forms[8] = {
     { MF(0, 0),    /* ARROW */
       { 0xC000,0xE000,0xF000,0xF800,0xFC00,0xFE00,0xFF00,0xFF80,0xFFC0,0xFE00,0xEF00,0xCF00,0x0780,0x0780,0x03C0,0x0000 },
       { 0x0000,0x4000,0x6000,0x7000,0x7800,0x7C00,0x7E00,0x7F00,0x7C00,0x6C00,0x4600,0x0600,0x0300,0x0300,0x0000,0x0000 } },
@@ -457,15 +462,24 @@ WORD do_alert(WORD def, const char *str)
         WORD W = kmax(tw, btw), H = (nl + 4) * ch + (icon ? 0 : 0);
         if (icon && H < 6 * ch) H = 6 * ch;
 #ifdef XGEM_PC
+        WORD bh = 0, gx = 0, ty = ch;
         tx = (icon ? 5 : 2) * cw;
-        if (cicon) {                    /* 32 wide, the buttons together in the middle */
-            tx = 32 + 3 * cw;
-            W = kmax(tx + maxl * cw + 2 * cw, nb * bw + 2 * (nb + 1) * cw);
+        if (ch >= 14) {                 /* the text beside its icon (32 by 32), in the middle; the buttons below, too */
+            WORD group = (icon ? 32 + 2 * cw : 0) + maxl * cw;
+            bh = kmax(nl * ch, icon ? 32 : ch);
+            W = kmax(group + 4 * cw, nb * bw + (nb - 1) * 2 * cw + 5 * cw);
+            H = 12 + bh + 16 + ch + 2 + 14;
+            gx = (W - group) / 2;
+            tx = gx + (icon ? 32 + 2 * cw : 0);
+            ty = 12 + (bh - nl * ch) / 2;
         }
 #endif
         t[0].ob_next = NIL; t[0].ob_head = 1; t[0].ob_tail = n - 1;
         t[0].ob_type = G_BOX; t[0].ob_state = OS_OUTLINED;
         t[0].ob_spec = 0x00021100L; t[0].ob_width = W; t[0].ob_height = H;
+#ifdef XGEM_PC
+        if (ch >= 14) t[0].ob_spec = 0x00011100L;
+#endif
         i = 1;
         if (icon) {
             t[i].ob_type = G_BOXCHAR;
@@ -475,7 +489,7 @@ WORD do_alert(WORD def, const char *str)
             if (cicon) {
                 t[i].ob_type = G_CICON;
                 t[i].ob_spec = alert_icon((ALICON *)(void *)((char *)t + n * sizeof(OBJECT) + 4 * 4), icon);
-                t[i].ob_x = cw + cw / 2; t[i].ob_y = nl > 2 ? ch + (nl * ch - 32) / 2 : ch;
+                t[i].ob_x = gx; t[i].ob_y = 12 + (bh - 32) / 2;
                 t[i].ob_width = t[i].ob_height = 32;
             }
 #endif
@@ -487,6 +501,9 @@ WORD do_alert(WORD def, const char *str)
             if (cp) kstrcpy(cp, lines[y]);
             t[i].ob_type = G_STRING; t[i].ob_spec = (LONG)cp;
             t[i].ob_x = tx; t[i].ob_y = (y + 1) * ch;
+#ifdef XGEM_PC
+            t[i].ob_y = ty + y * ch;
+#endif
             t[i].ob_width = maxl * cw; t[i].ob_height = ch;
             t[i].ob_next = i + 1; t[i].ob_head = t[i].ob_tail = NIL;
         }
@@ -497,11 +514,14 @@ WORD do_alert(WORD def, const char *str)
             t[i].ob_type = G_BUTTON; t[i].ob_spec = (LONG)cp;
             t[i].ob_flags = OF_SELECTABLE | OF_EXIT | (def == y + 1 ? OF_DEFAULT : 0);
             t[i].ob_x = gap + y * (bw + gap); t[i].ob_y = H - 2 * ch;
-#ifdef XGEM_PC
-            if (cicon) t[i].ob_x = (W - nb * bw - (nb - 1) * 2 * cw) / 2 + y * (bw + 2 * cw);
-#endif
             t[i].ob_width = bw; t[i].ob_height = ch + ch / 2;
             t[i].ob_y -= ch / 4;
+#ifdef XGEM_PC
+            if (ch >= 14) {
+                t[i].ob_x = (W - nb * bw - (nb - 1) * 2 * cw) / 2 + y * (bw + 2 * cw);
+                t[i].ob_y = H - 14 - (ch + 2); t[i].ob_height = ch + 2;
+            }
+#endif
             t[i].ob_next = i + 1; t[i].ob_head = t[i].ob_tail = NIL;
         }
         t[n - 1].ob_next = 0;

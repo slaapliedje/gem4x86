@@ -93,6 +93,8 @@ void learn_planes(short handle);
 void vdi_native(short *c, short *ii, short *pi, short *io, short *po);
 void handle_phys(int op, int nint, short *ii);  /* on the physical workstation */
 void aes_native(int op, int nii, int nio, int nai, const short *in, short *out, long addr);
+extern int aes_on;              /* between its appl_init and appl_exit */
+void trees_gone(u32 from, u32 size);    /* the program gives this memory back */
 
 /* linea.c */
 extern int linea_on;

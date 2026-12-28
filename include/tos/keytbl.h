@@ -24,6 +24,8 @@ extern const UBYTE kbd_alone[8];                /* a dead key's accent by itself
 extern const UBYTE kbd_dead[][3];               /* accent, letter, the letter with it */
 
 #define X_KEYB 0x5611                           /* (op, n, pointer) */
+/* xbios(0x5612, s): a line for the log (the remote link shows it, and a serial port with the word serlog) */
+#define X_LOG  0x5612
 /* op 0: how many layouts there are
  *    1: the first 32 bytes of layout n: a short name (10 bytes), a long one (22)
  *    2: the number of the one in use

@@ -364,6 +364,139 @@ static int draw_3dbutton(OBJECT *o, const GRECT *r, WORD f, LONG spec, WORD vh)
     return 1;
 }
 
+#ifdef XGEM_PC
+/* ------------------------------------------------------------------
+ * The TOS 4 and 5 look, to the pixel (with 16 colours or more). How it looks is as seen on the screen of a Falcon's AES:
+ *   IND, ACT  2 pixels larger on every side; light and shadow within the border. Pressed, an indicator is dark and its text
+ *             light; an activator's light and shadow change places, and its text moves by one
+ *   BAK       white is grey; the outline is a slope of 3 pixels
+ *   DISABLED  every other pixel is white, or the grey of BAK
+ */
+static void grow(GRECT *r, WORD n) { r->g_x -= n; r->g_y -= n; r->g_w += 2 * n; r->g_h += 2 * n; }
+
+static void slope3(WORD vh, const GRECT *r)
+{
+    WORD x1 = r->g_x, y1 = r->g_y, x2 = r->g_x + r->g_w - 1, y2 = r->g_y + r->g_h - 1, k;
+    xv_line(vh, x1 - 3, y1 - 3, x2 + 3, y1 - 3, P_FACE, MD_REPLACE);
+    xv_line(vh, x1 - 3, y1 - 3, x1 - 3, y2 + 3, P_FACE, MD_REPLACE);
+    for (k = 2; k; k--) {
+        xv_line(vh, x1 - k, y1 - k, x2 + k, y1 - k, P_WHITE, MD_REPLACE);
+        xv_line(vh, x1 - k, y1 - k, x1 - k, y2 + k, P_WHITE, MD_REPLACE);
+    }
+    for (k = 1; k <= 3; k++) {
+        xv_line(vh, x1 - k + 1, y2 + k, x2 + 3, y2 + k, P_DARK, MD_REPLACE);
+        xv_line(vh, x2 + k, y1 - k + 1, x2 + k, y2 + 3, P_DARK, MD_REPLACE);
+    }
+}
+
+static void draw_tos(OBJECT *tree, WORD idx, WORD x, WORD y, WORD vh, WORD f)
+{
+    OBJECT *o = &tree[idx];
+    WORD type = o->ob_type & 0xFF, state = o->ob_state, thick = 0, bcol = 1, tcol = 1, move = 0, just = 2, small = 0;
+    WORD act = f == OF_FL3DACT, ind = f == OF_FL3DIND, sel = (state & OS_SELECTED) != 0, filled = 1, back = 0, ted = 0;
+    LONG spec = spec_of(o);
+    GRECT r, in;
+    COLW c;
+    char buf[130];
+    const char *txt = NULL;
+
+    r.g_x = x; r.g_y = y; r.g_w = o->ob_width; r.g_h = o->ob_height;
+    if (act || ind) grow(&r, 2);
+    colw(0x1100, &c);
+    switch (type) {
+    case G_BOX: case G_IBOX: case G_BOXCHAR:
+        thick = (signed char)(spec >> 16);
+        colw((UWORD)spec, &c);
+        if (type == G_BOXCHAR && (spec >> 24)) { buf[0] = (char)(spec >> 24); buf[1] = 0; txt = buf; }
+        filled = type != G_IBOX;
+        break;
+    case G_BUTTON:
+        thick = -1;
+        if (o->ob_flags & OF_DEFAULT) thick--;
+        if (o->ob_flags & OF_EXIT) thick--;
+        txt = (const char *)spec;
+        break;
+    case G_STRING: case G_TITLE:
+        txt = (const char *)spec;
+        just = 0;
+        filled = type == G_TITLE && !f;
+        break;
+    default: {
+        TEDINFO *t = (TEDINFO *)spec;
+        colw((UWORD)t->te_color, &c);
+        if (type == G_FTEXT || type == G_FBOXTEXT) format_ted(t, buf, sizeof buf);
+        else kstrncpy0(buf, (t->te_ptext && t->te_ptext[0] != '@') ? t->te_ptext : "", sizeof buf);
+        ted = 1; txt = buf; just = t->te_just; small = t->te_font == 5;
+        if (type == G_BOXTEXT || type == G_FBOXTEXT) thick = t->te_thickness;
+        else if (!f) { filled = c.replace && c.pattern; back = c.replace; }
+    } }
+    bcol = c.border; tcol = c.text;
+    if (f && white_fill(&c) && !(type == G_BUTTON && f == OF_FL3DBAK)) { c.pattern = 7; c.fill = ind && sel ? P_DARK : P_FACE; back = 0; }
+    else if (ind && sel) c.fill ^= 15;
+    if (ind && sel && filled) tcol = tcol == 1 ? 0 : tcol ^ 15;
+    if (act && !sel && type != G_STRING) move = -1;
+
+    if (filled) fill_colw(vh, &r, &c);
+    in = r;
+    if (thick > 0) grow(&in, (WORD)-thick);
+    if (thick) xv_frame(vh, &r, bcol, thick);
+    if ((act || ind) && in.g_w > 2 && in.g_h > 2) {
+        WORD x1 = in.g_x, y1 = in.g_y, x2 = in.g_x + in.g_w - 1, y2 = in.g_y + in.g_h - 1;
+        WORD lt = sel ? 1 : P_WHITE, rb = sel ? (act && type != G_STRING ? P_WHITE : P_FACE) : P_DARK;
+        xv_line(vh, x1, y1, x2 - 1, y1, lt, MD_REPLACE);
+        xv_line(vh, x1, y1, x1, y2 - 1, lt, MD_REPLACE);
+        xv_line(vh, x1 + 1, y2, x2, y2, rb, MD_REPLACE);
+        xv_line(vh, x2, y1 + 1, x2, y2, rb, MD_REPLACE);
+    }
+    if (txt && txt[0]) {
+        GRECT tr = r;
+        if (ted && (act || ind)) grow(&tr, -2);
+        tr.g_x += move; tr.g_y += move;
+        draw_text_in(vh, &tr, txt, just, tcol, back ? MD_REPLACE : MD_TRANS, small, 0);
+    }
+    if (sel && !act && !ind && type == G_BUTTON) xv_fill(vh, &in, 1, 1, 1, MD_XOR);
+    if (state & OS_CROSSED) {
+        xv_line(vh, in.g_x, in.g_y, in.g_x + in.g_w - 1, in.g_y + in.g_h - 1, 0, MD_REPLACE);
+        xv_line(vh, in.g_x, in.g_y + in.g_h - 1, in.g_x + in.g_w - 1, in.g_y, 0, MD_REPLACE);
+    }
+    if (state & OS_CHECKED) {
+        WORD cw, ch;
+        buf[0] = CHK_GLYPH; buf[1] = 0;
+        xv_font(vh, 0);
+        cell_size(vh, &cw, &ch);
+        xv_text(vh, r.g_x + 2, r.g_y, buf, 1, MD_TRANS, 0);
+    }
+    if (state & OS_DISABLED) xv_fill(vh, &in, f == OF_FL3DBAK ? P_FACE : 0, 2, 4, MD_TRANS);
+    if (sel && !act && !ind && type != G_BUTTON && type != G_IBOX) xv_fill(vh, &in, 1, 1, 1, MD_XOR);
+    if (state & OS_OUTLINED) {
+        if (f == OF_FL3DBAK) slope3(vh, &r);
+        else {
+            GRECT o2 = r;
+            xv_frame(vh, &o2, 0, -2);
+            grow(&o2, 2);
+            xv_frame(vh, &o2, 1, -1);
+        }
+    }
+    if (state & OS_SHADOWED) {
+        WORD w = thick < 0 ? -thick : thick, d = 2 * w, e = thick < 0 ? w : 0;
+        GRECT sh;
+        if (d) {
+            sh.g_x = r.g_x + r.g_w + e; sh.g_y = r.g_y + d; sh.g_w = d; sh.g_h = r.g_h + e;
+            xv_fill(vh, &sh, bcol, 1, 1, MD_REPLACE);
+            sh.g_x = r.g_x + d; sh.g_y = r.g_y + r.g_h + e; sh.g_w = r.g_w + e; sh.g_h = d;
+            xv_fill(vh, &sh, bcol, 1, 1, MD_REPLACE);
+        }
+    }
+}
+
+/* Those it is for: the AES's own, but no icons, images and programs' objects */
+static int tos_look(WORD type, WORD d3, WORD vh)
+{
+    return d3 && tv(vh)->look == LK_TOS4 && ((type >= G_BOX && type <= G_BOXTEXT) || (type >= G_IBOX && type <= G_TITLE))
+        && type != G_IMAGE && type != G_USERDEF && !xv_penmap_on(vh);
+}
+#endif
+
 static void draw_one(OBJECT *tree, WORD idx, WORD x, WORD y, WORD vh, const GRECT *clip, WORD d3)
 {
     OBJECT *o = &tree[idx];
@@ -376,6 +509,9 @@ static void draw_one(OBJECT *tree, WORD idx, WORD x, WORD y, WORD vh, const GREC
 
     r.g_x = x; r.g_y = y; r.g_w = o->ob_width; r.g_h = o->ob_height;
     f3 = eff3d(tree, idx, d3);
+#ifdef XGEM_PC
+    if (tos_look(type, d3, vh)) { draw_tos(tree, idx, x, y, vh, f3); return; }
+#endif
 
     if ((f3 == OF_FL3DACT || f3 == OF_FL3DIND) && draw_3dbutton(o, &r, f3, spec, vh)) {
         xor_sel = 0;
@@ -793,7 +929,7 @@ WORD objc_dispatch(WORD op, WORD *in, WORD *out, void **ain, void **aout)
     APP *a = cur_app();
     WORD vh = ctx_vh(app_ws(a));
     (void)aout;
-    if (!tree) return 0;
+    if (!tree && op != 48) return 0;
 
     switch (op) {
     case 40: {                                       /* objc_add */
@@ -867,7 +1003,11 @@ WORD objc_dispatch(WORD op, WORD *in, WORD *out, void **ain, void **aout)
         case 1: out[2] = 1; return 1;                /* LK3DIND: the colour changes  */
         case 2: out[1] = 1; return 1;                /* LK3DACT: the text moves      */
         case 3: case 4: case 5: out[1] = t->is3d ? t->face : 0; return 1;    /* the colours */
+#ifdef XGEM_PC
+        case 6: if (t->look == LK_TOS4 && t->is3d) out[1] = out[2] = 2; return 1;    /* AD3DVAL */
+#else
         case 6: return 1;                            /* AD3DVAL: nothing outside the object */
+#endif
         }
         return 0;
     }

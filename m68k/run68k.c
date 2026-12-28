@@ -42,6 +42,12 @@ void die(const char *what)
 	(void)Cconws("\r\n");
 }
 
+/* The same to the log only */
+static void to_log(const char *what)
+{
+	(void)trap_14_wl((short)0x5612, (long)what);
+}
+
 /* ---- memory below 0x800, and the I/O page ------------------------------ */
 
 static void low32(u32 a, u32 v)
@@ -257,11 +263,24 @@ static void bombs(int v)
 {
 	char b[160];
 	u32 sp = REG(A7);
+	void (*say)(const char *) = die;
+	if (aes_on && st_rez < 0) {        /* a GEM program: an alert, and the rest to the log */
+		static const short one = 1;
+		short out[8];
+		char name[14];
+		const char *p = *(const char **)((char *)_base + 0x60), *q = p ? strrchr(p, '\\') : NULL;
+		snprintf(name, sizeof name, "%s", q ? q + 1 : p ? p : "");
+		snprintf(b, sizeof b, "[3][%s|has made an error|and was ended.|(%s)][  OK  ]", name[0] ? name : "The program",
+		         v < 15 && excname[v] ? excname[v] : "exception");
+		aes_native(78, 1, 1, 1, (const short[1]){ 0 }, out, 0);
+		aes_native(52, 1, 1, 1, &one, out, (long)b);
+		say = to_log;
+	}
 	snprintf(b, sizeof b, "68k program: %s (vector %d) at %08lx (text+%lx), sr %04x\r\n"
 	         "d0 %08x d1 %08x a0 %08x a1 %08x",
 	         v < 15 && excname[v] ? excname[v] : "exception", v, (unsigned long)rl(sp + 2),
 	         (unsigned long)(rl(sp + 2) - rl(cur_bp + 8)), rw(sp), REG(D0), REG(D1), REG(A0), REG(A1));
-	die(b);
+	say(b);
 	/* What looks like return addresses on the program's stack, innermost first. */
 	u32 t = rl(cur_bp + 8), e = t + rl(cur_bp + 12), a = (rw(sp) & 0x2000) ? sp + 8 : REG(USP);
 	int n = snprintf(b, sizeof b, "called from text+");
@@ -272,7 +291,7 @@ static void bombs(int v)
 			k++;
 		}
 	}
-	die(b);
+	say(b);
 	guest_exit(-1);
 }
 
