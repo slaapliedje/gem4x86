@@ -5,14 +5,14 @@ Reports are welcome, also of what works: open an issue with the file `C:\HWINFO.
 
 | | Real | Emulated | Untried |
 |---|---|---|---|
-| **PCs** | AMD K6 on an Asus P5A-B; MacBook Pro of 2009 | 386 to Pentium II | |
-| **Disks** | IDE (CompactFlash), SATA (AHCI), CD and DVD on IDE, floppies and Gotek | USB sticks on all four kinds of controller | |
-| **Network** | 3Com 3C905C; Nvidia MCP79 | 3Com 3C509B, 3C590 to 3C905B; Realtek 8139; Intel PRO/100 and PRO/1000; AMD PCnet; DEC Tulip 21040 and 21143; NE2000 and its kin | Realtek 8169, 8168, 8111; DEC 21041, 21140, 21142 |
+| **PCs** | AMD K6-III+ on an Asus P5A-B; MacBook Pro of 2009 | 386 to Pentium II | |
+| **Disks** | IDE (CompactFlash), SATA (AHCI), CD and DVD on IDE, floppies and Gotek, USB sticks (EHCI) | USB sticks on UHCI, OHCI and xHCI | |
+| **Network** | 3Com 3C905C; Nvidia MCP79 | 3Com 3C509B, 3C900B, 3C905, 3C905B; Realtek 8139; Intel PRO/100 and PRO/1000; AMD PCnet; DEC Tulip 21040 and 21143; NE2000 and its kin | Realtek 8169, 8168, 8111; 3Com 3C590, 3C595, 3C980; DEC 21041, 21140, 21142 |
 | **Sound** | Crystal CS4237B; Gravis UltraSound PnP (InterWave), OPL3 and MPU-401 for DOS programs | Sound Blaster 2.0, Pro and 16; AC'97; Ensoniq AudioPCI; Intel HD Audio | |
 | **USB** | OHCI, EHCI; keyboards, mice, Apple's trackpads | UHCI, xHCI, hubs | |
 | **Graphics** | any with a VESA BIOS; the drawing engine of the 3dfx Voodoo 3 | | |
 
-Not there: Wi-Fi, SCSI, NVMe, starting by UEFI (it needs the BIOS or CSM way), printers but by the parallel port.
+Not there: Wi-Fi, SCSI, NVMe, an image that starts by EFI (the kernel can, through GRUB: so it ran on the MacBook), printers but by the parallel port.
 
 ## Wanted
 

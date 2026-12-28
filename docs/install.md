@@ -4,7 +4,7 @@
 
 ## What the PC needs
 
-- A 386 or later, and a BIOS. On newer PCs switch on "Legacy" or "CSM" start in the setup; without that it does not start yet
+- A 386 or later, and a BIOS. On newer PCs switch on "Legacy" or "CSM" start in the setup; without that the image does not start yet
 - 16 MB of memory or more (8 are enough for the desktop in QEMU)
 - A VESA graphics card, which is nearly every one since 1994
 
