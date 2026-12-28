@@ -25,13 +25,18 @@ It is young: expect faults, and do not try it on a disk whose contents you need.
 
 ## Trying it
 
-You need clang, lld, llvm, GNU make, Python 3 with Pillow, mtools, QEMU, and the [SDK](https://github.com/slaapliedje/tosx86-sdk)
+**The quick way:** the disk image from the [releases](https://github.com/slaapliedje/gem4x86/releases). In QEMU:
+
+    qemu-system-i386 -m 64 -rtc base=localtime -drive file=gem4x86-0.1.img,format=raw,if=ide \
+        -device intel-hda -device hda-output -netdev user,id=n -device rtl8139,netdev=n
+
+On a real PC: [docs/install.md](docs/install.md).
+
+**From the source:** you need clang, lld, llvm, GNU make, Python 3 with Pillow, mtools, QEMU, and the [SDK](https://github.com/slaapliedje/tosx86-sdk)
 built beside this directory (or `TOSX86_SDK=/its/path`). Then:
 
     make
     make run
-
-On a real PC it is started by GRUB: [docs/install.md](docs/install.md).
 
 ## Your hardware
 

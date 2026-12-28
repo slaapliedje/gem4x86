@@ -8,12 +8,14 @@
 - 16 MB of memory or more (8 are enough for the desktop in QEMU)
 - A VESA graphics card, which is nearly every one since 1994
 
-## Making it
+## The image
+
+Take it from the [releases](https://github.com/slaapliedje/gem4x86/releases) and unpack it, or make it:
 
     make image                          # 800x600 in 65536 colours
     FB=1024x768x16 make image           # another mode
 
-Find the name of the card or stick with `lsblk`, and look twice: `dd` asks nothing. Then, with that name in the place of `sdX`:
+It is then `build/gem4x86.img`. Find the name of the card or stick with `lsblk`, and look twice: `dd` asks nothing. Then, with that name in the place of `sdX`:
 
     sudo dd if=build/gem4x86.img of=/dev/sdX bs=4M conv=fsync status=progress
 
