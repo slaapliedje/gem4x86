@@ -74,7 +74,7 @@ static uint64_t gdt[9] = {
 	0x00CFF2000000FFFFull,      /* 0x23 user data, and DS ES FS GS everywhere */
 	0,                          /* 0x28 TSS, filled in by tss_load */
 	0,                          /* 0x30 a DOS extender's LDT (arch/pc/v86.c) */
-	0,
+	0,                          /* 0x38 FS of a Windows program: its thread's block (arch_fsbase) */
 	0x0000F2000400FFFFull,      /* 0x40 the BIOS's data, for DOS extenders: as in Windows, they count on it */
 };
 
@@ -122,6 +122,26 @@ void tss_io(bool vga, int gus, int mpu, int fm) /* the ports a DOS program reach
 	tss.iomap = want ? (UWORD)((uintptr_t)tss.io - (uintptr_t)&tss) : sizeof tss;
 }
 #endif
+
+/* The running process's (gemdos/proc.c); a selector is read again on the way back to ring 3 */
+void arch_fsbase(ULONG base);
+void arch_fsbase(ULONG base)
+{
+#ifndef __x86_64__
+	/* always a valid one: FS may still hold the selector when another process is interrupted in the kernel */
+	gdt[7] = 0x00CFF2000000FFFFull | (uint64_t)(base & 0xFFFFFF) << 16 | (uint64_t)(base >> 24) << 56;
+#else
+	(void)base;
+#endif
+}
+
+void arch_fsload(void);
+void arch_fsload(void)
+{
+#ifndef __x86_64__
+	__asm__ volatile("mov %w0, %%fs" : : "r"(0x3B));
+#endif
+}
 
 static void tss_load(void)
 {
@@ -390,6 +410,27 @@ static void watch(const struct regs *r)
 	in = false;
 }
 
+#ifndef __x86_64__
+ULONG x86_winexc(ULONG sp);             /* gemdos/proc.c */
+ULONG x86_winslice(ULONG sp);
+/* Back to ring 3 another way: to where a Windows program wants to hear of its faults, and of the timer when it has threads.
+ * What was interrupted lies below its stack. */
+static bool to_windows(struct regs *r, ULONG vec, ULONG cr2, ULONG stack)
+{
+	ULONG h = x86_winexc(r->useresp);
+	if (!h)
+		return false;
+	ULONG *f = (ULONG *)(uintptr_t)(stack ? stack : (r->useresp & ~3UL) - 128) - 14;
+	const ULONG v[14] = { vec, r->err, cr2, r->edi, r->esi, r->ebp, 0, r->ebx, r->edx, r->ecx, r->eax, r->eip, r->eflags, r->useresp };
+	for (int i = 0; i < 14; i++)
+		f[i] = v[i];
+	r->useresp = (ULONG)(uintptr_t)f;
+	r->eip = h;
+	r->eflags &= ~0x500UL;                  /* no single steps, strings upwards */
+	return true;
+}
+#endif
+
 static void exception(struct regs *r)
 {
 	const UBYTE *ip = (const UBYTE *)(uintptr_t)R_IP(r);
@@ -415,6 +456,8 @@ static void exception(struct regs *r)
 			return;
 		}
 #else
+		if (to_windows(r, vec, cr2, 0))    /* a Windows program's: it makes an exception of it (win/runwin.c) */
+			return;
 		ULONG h = proc_fault_handler(sig, r->useresp);
 		if (h) {
 			ULONG *sp = (ULONG *)(uintptr_t)((r->useresp & ~15UL) - 16);
@@ -593,6 +636,14 @@ void pc_trap(struct regs *r)
 			break;
 		case TRAP_XBIOS:
 #ifndef __x86_64__
+			if (*trap_args(r, a) == X_WINPROC && trap_args(r, a)[1] == 7 && (R_CS(r) & 3) == 3) {       /* on where that happened, with all its registers */
+				const ULONG *f = (const ULONG *)(uintptr_t)trap_args(r, a)[3];
+				r->edi = f[3], r->esi = f[4], r->ebp = f[5], r->ebx = f[7], r->edx = f[8], r->ecx = f[9], r->eax = f[10];
+				r->eip = f[11];
+				r->eflags = (r->eflags & ~0x240DD5UL) | (f[12] & 0x240DD5UL);
+				r->useresp = f[13];
+				break;
+			}
 			if (*trap_args(r, a) == X_VM86) {
 				R_RET(r) = (ULONG)v86_enter(r, (struct vm86 *)(uintptr_t)trap_args(r, a)[1]);
 				break;
@@ -612,6 +663,11 @@ void pc_trap(struct regs *r)
 #ifndef __x86_64__
 	if (vm)
 		v86_trap(r, r->vec == 32);
+	else if (r->vec == 32 && (r->cs & 3) == 3) {    /* its own stack is left alone: who knows what it keeps there */
+		ULONG t = x86_winslice(r->useresp);
+		if (t)
+			(void)to_windows(r, 32, 0, t);
+	}
 #endif
 	if (R_CS(r) & 3)
 		mp_sync();                      /* B5e: the program's view of memory */

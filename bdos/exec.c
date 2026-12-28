@@ -4,7 +4,7 @@
  * The file is Atari's: a header of 28 bytes, big-endian, then text, data, symbols, and the list of the longs that the
  * program's address is added to. A native program's magic is 0x6086 (0x6064 for x32), its longs are little-endian and
  * may be at odd addresses. In place of a 68000 program (0x601A) the kernel's 68k runner is loaded, in place of a DOS
- * one ("MZ", or called .COM) the DOS runner; the file's path follows the environment, and is at p_runfile. */
+ * one ("MZ", or called .COM) the DOS runner, in place of a Windows one ("PE") the runner of win/; the file's path follows the environment, and is at p_runfile. */
 #include "fs.h"
 
 #ifdef __x86_64__
@@ -16,7 +16,7 @@
 PD *run, *pdtab[NUMPDS];
 static struct pdx pdxs[NUMPDS + 8];
 
-extern const uchar m68k_prg[], m68k_prg_end[], dos_prg[], dos_prg_end[];
+extern const uchar m68k_prg[], m68k_prg_end[], dos_prg[], dos_prg_end[], win_prg[], win_prg_end[];
 
 static struct { OFD *file; char *env; PD *pd; } load;   /* under way: exec_undo */
 static struct src { OFD *file; const uchar *p, *end; } src;
@@ -181,6 +181,16 @@ static long relocate(uchar *base, ulong size)
 	}
 }
 
+/* A Windows program behind its DOS one ("cannot be run in DOS mode")? */
+static int is_pe(OFD *f)
+{
+	uchar b[8];
+	if (win_prg_end - win_prg < 28 || f_seek(f, 0x3C, 0) != 0x3C || f_readwrite(f, 0, 4, b) != 4)
+		return 0;
+	long at = (long)(b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24);
+	return at > 0 && f_seek(f, at, 0) == at && f_readwrite(f, 0, 6, b) == 6 && b[0] == 'P' && b[1] == 'E' && !b[2] && !b[3] && b[4] == 0x4C && b[5] == 1;
+}
+
 static long loadprg(const char *path, const char *tail, const char *env)
 {
 	uchar h[28];
@@ -192,7 +202,8 @@ static long loadprg(const char *path, const char *tail, const char *env)
 	long n = get(h, sizeof h);
 	int dos = (n >= 2 && h[0] == 'M' && h[1] == 'Z') || (n > 0 && called_com(path));
 	if (dos || (n == 28 && h[0] == 0x60 && h[1] == 0x1A)) {
-		src = dos ? (struct src){ 0, dos_prg, dos_prg_end } : (struct src){ 0, m68k_prg, m68k_prg_end };
+		int win = dos && is_pe(load.file);
+		src = win ? (struct src){ 0, win_prg, win_prg_end } : dos ? (struct src){ 0, dos_prg, dos_prg_end } : (struct src){ 0, m68k_prg, m68k_prg_end };
 		runfile = path;
 		n = get(h, sizeof h);
 	}

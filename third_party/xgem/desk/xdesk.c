@@ -33,12 +33,26 @@
 #endif
 
 #include "../crt/crt.h"
+#ifdef XGEM_PC
+CRT_STACK(65536)
+#include "longname.h"
+#define LNSHOW 48                       /* as much of a long name as is shown */
+#define LINEW  96
+#else
 CRT_STACK(12288)
+#endif
 #define ICW     76
 #define ICH     (ich + 2 * ipad)  /* icon cell height: 46, or 30 on squashed screens */
 #define IOBH    (ih + 10 + 2 * ipad)   /* icon object height */
 
+#ifdef XGEM_PC
+typedef struct { char name[14]; long size; UWORD date, time; UBYTE attr, sel; char lng[LNSHOW], lab[14]; } ENT;
+#define SHOWN(e) ((e)->lng)
+#else
 typedef struct { char name[14]; long size; UWORD date, time; UBYTE attr, sel; } ENT;
+#define SHOWN(e) ((e)->name)
+#define LINEW 48
+#endif
 
 typedef struct {
     WORD    h, used, textmode, top, nob, cols, rows;
@@ -51,11 +65,11 @@ typedef struct {
     OBJECT  *ob;
     CICONBLK *ib;
     WORD    *map;
-    char    (*lines)[48];
+    char    (*lines)[LINEW];
 } DWIN;
 
 #define VIS_BYTES ((long)(MAXVIS + 1) * sizeof(OBJECT) + (long)MAXVIS * sizeof(CICONBLK) + \
-                   (long)(MAXVIS + 1) * sizeof(WORD) + (long)MAXVIS * 48 + 8)
+                   (long)(MAXVIS + 1) * sizeof(WORD) + (long)MAXVIS * LINEW + 8)
 
 static DWIN win[MAXWIN];
 static WORD apid, myws, vh, phys, cw, ch, bw, bh, planes;
@@ -485,14 +499,49 @@ static int ent_cmp(const ENT *a, const ENT *b)
     case 1: if (a->date != b->date) return b->date - a->date; return b->time - a->time;
     case 2: if (a->size != b->size) return a->size < b->size ? 1 : -1; break;
     case 3:
-        ea = strrchr(a->name, '.'); eb = strrchr(b->name, '.');
+        ea = strrchr(SHOWN(a), '.'); eb = strrchr(SHOWN(b), '.');
         d = strcmp(ea ? ea : "", eb ? eb : "");
         if (d) return d;
         break;
     }
+#ifdef XGEM_PC
+    return stricmp(a->lng, b->lng);
+#else
     return strcmp(a->name, b->name);
+#endif
 }
 
+#ifdef XGEM_PC
+static void read_dir(DWIN *w)
+{
+    static LDIR d;
+    long total = 0;
+    WORD i, j;
+    w->n = 0;
+    ld_open(&d, w->path);
+    while (w->n < MAXENT && ld_next(&d)) {
+        ENT *e;
+        WORD l;
+        if (!(d.attr & 0x10) && w->mask[0] && !wmatch(w->mask, d.s) && !wmatch(w->mask, d.l)) continue;
+        if (!w->e || w->n >= w->cap) {              /* grown as needed */
+            WORD cap = w->e ? w->cap * 2 : 64;
+            ENT *n = Malloc((long)cap * sizeof(ENT));
+            if ((long)n <= 0) break;
+            if (w->e) { memcpy(n, w->e, (long)w->n * sizeof(ENT)); Mfree(w->e); }
+            w->e = n; w->cap = cap;
+        }
+        e = &w->e[w->n++];
+        strcpy(e->name, d.s);
+        strncpy(e->lng, d.l, LNSHOW - 1); e->lng[LNSHOW - 1] = 0;
+        l = (WORD)strlen(e->lng);
+        strncpy(e->lab, e->lng, 12); e->lab[12] = 0;            /* under its icon */
+        if (l > 12) { e->lab[10] = e->lab[11] = '.'; }
+        e->size = d.size; e->date = d.date; e->time = d.time;
+        e->attr = d.attr; e->sel = 0;
+        total += e->size;
+    }
+    ld_close(&d);
+#else
 static void read_dir(DWIN *w)
 {
     XDTA dta, *old = XFgetdta();
@@ -524,12 +573,21 @@ static void read_dir(DWIN *w)
         w->n++;
     }
     XFsetdta(old);
+#endif
     for (i = 1; i < w->n && sortmode < 4; i++) {      /* sortmode 4: directory order */
         ENT t = w->e[i];
         for (j = i - 1; j >= 0 && ent_cmp(&w->e[j], &t) > 0; j--) w->e[j + 1] = w->e[j];
         w->e[j + 1] = t;
     }
+#ifdef XGEM_PC
+    {
+        char t[sizeof w->title - 2];
+        ln_path(w->path, t, sizeof t);
+        strcpy(w->title, " "); strcat(w->title, t); strcat(w->title, " ");
+    }
+#else
     strcpy(w->title, " "); strcat(w->title, w->path); strcat(w->title, " ");
+#endif
     {
         char num[16];
         {
@@ -574,9 +632,22 @@ static void layout(DWIN *w)
             char *l = w->lines[k - 1];
             WORD dd = e->date & 31, mm = (e->date >> 5) & 15, yy = (WORD)(((e->date >> 9) & 127) + 80) % 100;
             WORD hr = e->time >> 11, mi = (e->time >> 5) & 63;
+#ifdef XGEM_PC
+            WORD nw = (ww - 4) / cw - 28, nl = (WORD)strlen(e->lng);
+            if (nw < 13) nw = 13;
+            if (nw > LNSHOW - 1) nw = LNSHOW - 1;
+            memset(l, ' ', LINEW - 1); l[LINEW - 1] = 0;
+            l[0] = (e->attr & 0x10) ? 0x07 : ' ';
+            memcpy(l + 2, e->lng, nl < nw ? nl : nw);
+            if (nl > nw) l[nw] = l[nw + 1] = '.';
+            l += nw - 13;
+#define LINECH (nw + 27)
+#else
+#define LINECH 40
             memset(l, ' ', 46); l[46] = 0;
             l[0] = (e->attr & 0x10) ? 0x07 : ' ';
             memcpy(l + 2, e->name, strlen(e->name));
+#endif
             if (!(e->attr & 0x10)) {
                 long v = e->size; WORD p = 23;
                 do { l[p--] = (char)('0' + v % 10); v /= 10; } while (v && p > 15);
@@ -586,10 +657,17 @@ static void layout(DWIN *w)
             l[32] = (char)('0' + yy / 10); l[33] = (char)('0' + yy % 10);
             l[35] = (char)('0' + hr / 10); l[36] = (char)('0' + hr % 10); l[37] = ':';
             l[38] = (char)('0' + mi / 10); l[39] = (char)('0' + mi % 10); l[40] = 0;
+#ifdef XGEM_PC
+            l = w->lines[k - 1];
+#endif
             o[k].ob_type = G_STRING; o[k].ob_spec = (LONG)l;
-            o[k].ob_x = 4; o[k].ob_y = r * rowh + 1; o[k].ob_width = 40 * cw; o[k].ob_height = rowh;
+            o[k].ob_x = 4; o[k].ob_y = r * rowh + 1; o[k].ob_width = LINECH * cw; o[k].ob_height = rowh;
         } else {
+#ifdef XGEM_PC
+            set_icon(&w->ib[k - 1], icon_for(e), e->lab, 0);
+#else
             set_icon(&w->ib[k - 1], icon_for(e), e->name, 0);
+#endif
             o[k].ob_type = G_CICON; o[k].ob_spec = (LONG)&w->ib[k - 1];
             o[k].ob_x = c * ICW; o[k].ob_y = r * ICH + 2; o[k].ob_width = ICW; o[k].ob_height = IOBH;
         }
@@ -685,7 +763,7 @@ static void open_window(const char *path)
         w->ib = (CICONBLK *)p;     p += MAXVIS * sizeof(CICONBLK);
         w->map = (WORD *)p;        p += (MAXVIS + 1) * sizeof(WORD);
         p = (char *)(((long)p + 1) & ~1L);
-        w->lines = (char (*)[48])p;
+        w->lines = (char (*)[LINEW])p;
     }
     w->h = wind_create(kind, dx, dy, dw, dh);
     if (w->h < 0) {
@@ -1306,20 +1384,33 @@ static int exists(const char *p)
     return r == 0;
 }
 
+#ifdef XGEM_PC
+#define CUT(s) ln_cut((char[32]){ 0 }, s, 28)
+#define Fnew(p) ln_create(p)
+#else
+#define CUT(s) (s)
+#define Fnew(p) Fcreate(p, 0)
+#endif
 static int copy_file(const char *src, const char *dst)
 {
     long in, out, n;
     if (pref_overwrite && exists(dst)) {
-        WORD a = alertf(1, "[2][", name_of(dst), "|is already in the destination|folder.][Overwrite| Skip | Stop ]");
+        WORD a = alertf(1, "[2][", CUT(name_of(dst)), "|is already in the destination|folder.][Overwrite| Skip | Stop ]");
         if (a == 2) return 1;
         if (a == 3) { copy_stop = 1; return 1; }
     }
     in = Fopen(src, 0);
     if (in < 0) return 0;
-    out = Fcreate(dst, 0);
+    out = Fnew(dst);
     if (out < 0) { Fclose((short)in); return 0; }
     while ((n = Fread((short)in, COPYBUF, copybuf)) > 0)
         if (Fwrite((short)out, n, copybuf) != n) { n = -1; break; }
+#ifdef XGEM_PC
+    if (n >= 0) {                                       /* a copy is as old as its original */
+        UWORD t[2];
+        if (Fdatime((void *)t, (short)in, 0) == 0) Fdatime((void *)t, (short)out, 1);
+    }
+#endif
     Fclose((short)in); Fclose((short)out);
     if (n < 0) { Fdelete(dst); return 0; }
     return 1;
@@ -1346,6 +1437,46 @@ static int delete_tree(const char *path, int isdir)
     return Ddelete(path) == 0;
 }
 
+#ifdef XGEM_PC
+/* src is a path of short names, name what it is called there: the copy gets its long name */
+static int copy_as(const char *src, const char *dstdir, const char *name, int isdir, int move)
+{
+    char dst[PL];
+    int ok = 1;
+    if (copy_stop) return 1;
+    if (strlen(dstdir) + strlen(name) + 2 > 255 || strlen(src) > PL - 20) return 0;
+    strcpy(dst, dstdir); strcat(dst, name);
+    if (move && (src[0] & 0x5F) == (dst[0] & 0x5F) && !exists(dst) && ln_rename(src, dst) == 0) return 1;
+    if (!isdir) {
+        if (!copy_file(src, dst)) return 0;
+    } else {
+        LDIR *d = Malloc(sizeof *d);
+        char s2[PL];
+        if ((long)d <= 0) return 0;
+        if (ln_mkdir(dst) < 0 && !exists(dst)) { Mfree(d); return 0; }
+        strcat(dst, "\\");
+        for (ld_open(d, src); !copy_stop && ld_next(d); ) {
+            strcpy(s2, src); strcat(s2, "\\"); strcat(s2, d->s);
+            if (!copy_as(s2, dst, d->l, d->attr & 0x10, 0)) ok = 0;
+        }
+        ld_close(d);
+        Mfree(d);
+    }
+    if (move && ok && !copy_stop) delete_tree(src, isdir);
+    return ok;
+}
+
+static int copy_tree(const char *src, const char *dstdir, const char *name, int isdir, int move)
+{
+    char dir[PL], l[LN_MAX];
+    WORD n = (WORD)(name_of(src) - src);
+    if (n >= PL) return 0;
+    memcpy(dir, src, n); dir[n] = 0;
+    ln_of(dir, name, l);
+    return copy_as(src, dstdir, l, isdir, move);
+}
+
+#else
 static int copy_tree(const char *src, const char *dstdir, const char *name, int isdir, int move)
 {
     char dst[160];
@@ -1375,6 +1506,8 @@ static int copy_tree(const char *src, const char *dstdir, const char *name, int 
     if (move && !copy_stop) delete_tree(src, isdir);
     return 1;
 }
+
+#endif
 
 static WORD sel_win = -2;           /* -2 none, -1 desktop, else window index */
 
@@ -1434,7 +1567,7 @@ static void do_transfer(DWIN *src, const char *dstdir, int move)
         if (!src->e[i].sel) continue;
         strcpy(s, src->path); strcat(s, src->e[i].name);
         if (!copy_tree(s, dstdir, src->e[i].name, src->e[i].attr & 0x10, move))
-            alertf(1, "[1][Could not copy|", src->e[i].name, "][ Skip ]");
+            alertf(1, "[1][Could not copy|", CUT(SHOWN(&src->e[i])), "][ Skip ]");
     }
     copy_end();
     refresh_path(dstdir);
@@ -1886,8 +2019,13 @@ static WORD info_dialog(const char *title, const char *label, char *fld, WORD fi
 {
     OBJECT o[16];
     TEDINFO t;
+#ifdef XGEM_PC
+    char tmpl[60], val[2];
+    WORD i, n, y, r, W = (fieldlen > 20 ? fieldlen + 13 : 34) * cw;
+#else
     char tmpl[16], val[2];
     WORD i, n, y, r, W = 34 * cw;
+#endif
     memset(o, 0, sizeof o); memset(&t, 0, sizeof t);
     if (fieldlen == 11) strcpy(tmpl, "________.___");
     else { for (i = 0; i < fieldlen; i++) tmpl[i] = '_'; tmpl[fieldlen] = 0; }
@@ -1941,14 +2079,33 @@ static void tree_totals(const char *path, long *files, long *folders, long *byte
     XFsetdta(old);
 }
 
+#ifdef XGEM_PC
+#define NAMEF 47                        /* what the dialog shows of a name; a longer one stays unless changed */
+#define NAMEV 'X'
+#else
+#define NAMEF 11
+#define NAMEV 'F'
+#endif
 static WORD info_entry(DWIN *w, ENT *e)
 {
+#ifdef XGEM_PC
+    char fld[NAMEF + 1], newname[NAMEF + 1], shown[NAMEF + 1], lsize[40], ldate[40], lwhere[60], lcount[40], from[PL], to[PL], d[20];
+#else
     char fld[14], newname[14], lsize[40], ldate[40], lwhere[40], lcount[40], from[160], to[160], d[20];
+#endif
     const char *lines[4];
     WORD ro = (e->attr & 0x01) != 0, oldro = ro, isdir = (e->attr & 0x10) != 0, nl = 0;
+#ifdef XGEM_PC
+    strcpy(shown, e->lng); strcpy(fld, shown);
+    strcpy(lwhere, "Folder: ");
+    ln_path(w->path, from, sizeof from);
+    if (strlen(from) > 48) strcpy(from + 46, "..");
+    strcat(lwhere, from);
+#else
     to_field(e->name, fld);
     strcpy(lwhere, "Folder: ");
     strncat(lwhere, w->path, 28);
+#endif
     lines[nl++] = lwhere;
     if (isdir) {
         long files = 0, folders = 0, bytes = 0;
@@ -1966,14 +2123,25 @@ static WORD info_entry(DWIN *w, ENT *e)
     date_str(e->date, e->time, d);
     strcpy(ldate, "Date:   "); strcat(ldate, d);
     lines[nl++] = ldate;
-    if (!info_dialog(isdir ? "FOLDER INFORMATION" : "ITEM INFORMATION", "Name:", fld, 11, 'F',
+    if (!info_dialog(isdir ? "FOLDER INFORMATION" : "ITEM INFORMATION", "Name:", fld, NAMEF, NAMEV,
                      lines, nl, isdir ? NULL : &ro))
         return 0;
+#ifdef XGEM_PC
+    strcpy(newname, fld);
+    { WORD l = (WORD)strlen(newname); while (l > 0 && newname[l - 1] == ' ') newname[--l] = 0; }
+#else
     from_field(fld, newname);
+#endif
     strcpy(from, w->path); strcat(from, e->name);
+#ifdef XGEM_PC
+    if (newname[0] && strcmp(newname, shown)) {
+        strcpy(to, w->path); strcat(to, newname);
+        if (strpbrk(newname, "\\/:*?\"<>|") || ln_rename(from, to) < 0) {
+#else
     if (newname[0] && strcmp(newname, e->name)) {
         strcpy(to, w->path); strcat(to, newname);
         if (Frename(0, from, to) < 0) {
+#endif
             form_alert(1, "[1][Could not rename the item.|The name may already be|in use.][ OK ]");
             return 1;
         }
@@ -2824,6 +2992,30 @@ static void reveal(const char *dir, const char *name)
     layout(w); redraw_all(w);
 }
 
+#ifdef XGEM_PC
+static void search_dir(const char *dir, const char *pat, WORD *found)
+{
+    LDIR *d = Malloc(sizeof *d);
+    if ((long)d <= 0) return;
+    for (ld_open(d, dir); !search_stop && ld_next(d); ) {
+        if (wmatch(pat, d->l) || wmatch(pat, d->s)) {
+            (*found)++;
+            busy(0);
+            reveal(dir, d->s);
+            if (alertf(1, "[2][Found ", CUT(d->l), "][ Next | Stop ]") != 1) search_stop = 1;
+            busy(1);
+        }
+        if ((d->attr & 0x10) && strlen(dir) < 110 && !search_stop) {
+            char sub[160];
+            strcpy(sub, dir); strcat(sub, d->s); strcat(sub, "\\");
+            search_dir(sub, pat, found);
+        }
+    }
+    ld_close(d);
+    Mfree(d);
+}
+
+#else
 static void search_dir(const char *dir, const char *pat, WORD *found)
 {
     XDTA dta, *old = XFgetdta();
@@ -2854,13 +3046,20 @@ static void search_dir(const char *dir, const char *pat, WORD *found)
     XFsetdta(old);
 }
 
+#endif
+
+#ifdef XGEM_PC
+#define SEARCHL 30
+#else
+#define SEARCHL 12
+#endif
 static void do_search(void)
 {
-    static char pat[14] = "*.*";
+    static char pat[SEARCHL + 2] = "*.*";
     char root[128];
     WORD found = 0, o = first_desk_sel();
     DWIN *w = top_dwin();
-    if (!ask_string("Search for (* and ? allowed):", pat, 12, 'X')) return;
+    if (!ask_string("Search for (* and ? allowed):", pat, SEARCHL, 'X')) return;
     if (sel_win == -1 && o && di[o - 1].kind == DK_DRIVE) {
         root[0] = di[o - 1].letter; root[1] = ':'; root[2] = '\\'; root[3] = 0;
     } else if (w) strcpy(root, w->path);
@@ -3003,11 +3202,20 @@ static void menu_select(WORD title, WORD item)
         else for (i = 0; s && i < s->n; i++) if (s->e[i].sel) { open_entry(s, i, 0, -1); break; }
     } else if (item == mi_file + F_INFO) show_info(selected_dwin());
     else if (item == mi_file + F_NEWF && w) {
+#ifdef XGEM_PC
+        char name[40], p[200];
+        name[0] = 0;
+        if (ask_string("New folder name:", name, 36, 'X')) {
+            strcpy(p, w->path); strcat(p, name);
+            if (strpbrk(name, "\\/:*?\"<>|") || ln_mkdir(p) < 0)
+#else
         char name[14], p[160];
         name[0] = 0;
         if (ask_string("New folder name:", name, 12, 'F')) {
             strcpy(p, w->path); strcat(p, name);
-            if (Dcreate(p) < 0) form_alert(1, "[1][Could not create|the folder.][ OK ]");
+            if (Dcreate(p) < 0)
+#endif
+                form_alert(1, "[1][Could not create|the folder.][ OK ]");
             refresh(w);
         }
     } else if (item == mi_file + F_SEARCH) do_search();

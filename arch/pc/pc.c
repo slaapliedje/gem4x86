@@ -11,6 +11,7 @@
 #include "usb/usb.h"
 #include "cpu.h"
 #include <tos/cookie.h>
+#include <tos/vm86.h>
 #include <tos/fb.h>
 #include <tos/kprintf.h>
 #include <tos/kstring.h>
@@ -313,8 +314,9 @@ static bool aux_cmd(UBYTE c)                /* to the mouse; true on ACK */
 	return kbc_read() == 0xFA;
 }
 
-static UBYTE ms_pkt[3];
-static int ms_n;
+static UBYTE ms_pkt[4];
+static int ms_n, ms_len = 3;             /* 4 with a wheel */
+void bios_wheel(int right, int down);       /* kernel/kbd.c */
 
 static void ps2_mouse_irq(void)
 {
@@ -322,7 +324,7 @@ static void ps2_mouse_irq(void)
 	if (ms_n == 0 && (!(c & 0x08) || c == 0xFA))
 		return;                             /* resync: bit 3 is set in byte 0; a late ACK */
 	ms_pkt[ms_n++] = c;
-	if (ms_n < 3)
+	if (ms_n < ms_len)
 		return;
 	ms_n = 0;
 	UBYTE b = ms_pkt[0];
@@ -330,6 +332,9 @@ static void ps2_mouse_irq(void)
 		return;                             /* overflow: drop it */
 	int dx = ms_pkt[1] - ((b << 4) & 0x100);
 	int dy = ms_pkt[2] - ((b << 3) & 0x100);
+	if (ms_len == 4)                        /* up is negative */
+		for (int z = (signed char)ms_pkt[3], n = 0; z && n < 4; z += z < 0 ? 1 : -1, n++)
+			bios_wheel(0, z);
 	/* PS/2: bit 0 left, bit 1 right, y up. IKBD: bit 1 left, bit 0 right, y down. */
 	bios_mouse((b & 1) << 1 | (b >> 1 & 1), dx, -dy);
 }
@@ -352,7 +357,17 @@ static void ps2_mouse_init(void)
 	if (!kbc_wait_write())
 		return;
 	outb(0x60, (UBYTE)cfg);
-	if (!aux_cmd(0xF6) || !aux_cmd(0xF4))   /* defaults, then report */
+	if (!aux_cmd(0xF6))                     /* defaults */
+		return;
+	/* A mouse with a wheel shows it after these three sample rates, by a new number. */
+	static const UBYTE knock[] = { 200, 100, 80 };
+	bool ok = true;
+	for (int i = 0; i < 3; i++)
+		ok = ok && aux_cmd(0xF3) && aux_cmd(knock[i]);
+	if (ok && aux_cmd(0xF2) && kbc_read() == 3)
+		ms_len = 4;
+	(void)(aux_cmd(0xF3) && aux_cmd(100));  /* as after the defaults */
+	if (!aux_cmd(0xF4))                     /* report */
 		return;
 	pc_irq_handler[12] = ps2_mouse_irq;
 	pc_irq_unmask(12);
@@ -560,8 +575,24 @@ bool pc_memory(int n, uint64_t *base, uint64_t *len, ULONG *type)
 	return false;
 }
 
-void *net_memory;
+void *net_memory, *snap_memory;
 extern char __kernel_end[];
+void mmu_window(ULONG end);
+
+/* The kernel's larger memory: behind its image, and behind the window at 4 MB
+ * that Windows programs want (tos/vm86.h), which its image has to end below. */
+#define BIG_MEMORY 0x150000u
+static ULONG big_next, big_end;
+void *arch_big(ULONG bytes)
+{
+	void *p = (void *)(uintptr_t)big_next;
+	bytes = (bytes + 0xFFF) & ~0xFFFu;
+	if (bytes > big_end - big_next)
+		kpanic("no room for the kernel's %lu bytes", bytes);
+	big_next += bytes;
+	memset(p, 0, bytes);
+	return p;
+}
 void mmu_init(ULONG *top);              /* arch/pc/mmu.c */
 void mmu_open_init(ULONG bot, ULONG top);
 
@@ -615,13 +646,26 @@ void arch_memory(void)
 	}
 	if (top > 0x80000000u)              /* TOS addresses must be positive LONGs */
 		top = 0x80000000u;
+	/* 256 MB are TOS's: the addresses above are for Windows programs, which want to be there (X_VMAP) */
+	if (top > 0x10000000u && bot < 0x8000000u && !cmdline_has("allram"))
+		top = 0x10000000u;
 	ULONG t = (ULONG)top & ~0xFFFu;
 	mmu_init(&t);                       /* takes its page tables off the top */
 	low_init();
 	bot = (bot + 0xFFFu) & ~0xFFFu;
+	if (bot <= VWIN && t >= 0x2000000u) {   /* 32 MB: enough to leave it out */
+		mmu_window(VWIN_END);
+		bot = VWIN_END;
+	}
+	big_next = bot;
+	big_end = bot += BIG_MEMORY;
 	if ((remote_key[0] || cmdline_has("net")) && t > bot + 0x600000u) {      /* the network's (inet.c) */
 		net_memory = (void *)(uintptr_t)bot;
 		bot += NET_MEMORY;
+		if (remote_key[0] && t > 0x6000000u) {  /* a picture of a game's screen, for the remote link */
+			snap_memory = (void *)(uintptr_t)bot;
+			bot += 0x180000u;
+		}
 	}
 	sv.membot = bot;
 	sv.memtop = t;
@@ -638,6 +682,7 @@ void fdc_init(void);                    /* arch/pc/fdc.c */
 void ahci_init(void);
 void net_init(void);                    /* arch/pc/net/net.c */
 UWORD sermouse_init(UWORD not, bool *have2);    /* arch/pc/sermouse.c */
+void k6_switches(ULONG ram);            /* arch/pc/wc.c */
 void fb_combine(void);                  /* arch/pc/wc.c */
 void tdfx_init(void);                   /* arch/pc/tdfx.c */
 void fb_memory(void);                   /* arch/pc/fb.c */
@@ -648,6 +693,7 @@ void arch_disks(void)
 	sensors_init();
 	tdfx_init();
 	fb_combine();
+	k6_switches(sv.phystop);
 	if (!cmdline_has("nosermouse") && sermouse_init(serlog ? COM1 : 0, &com2) == COM1)
 		aux_port = com2 ? 0x2F8 : 0;
 	usb_init();

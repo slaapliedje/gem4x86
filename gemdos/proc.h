@@ -47,6 +47,13 @@ struct proc {
 	ulong exitcode;         /* 16 bits, as Pexec 0 returned it */
 	char *kstack;
 	char *tstack;           /* the TSS's esp0 while it runs: traps from ring 3 */
+	ulong fsbase;           /* a Windows program's FS segment (X_WINFS), 0: none */
+#define NVMAP 8
+	struct vmap { ulong v, p, n; } vmap[NVMAP];     /* memory of its own at other addresses (X_VMAP) */
+	int nvmap;
+	ulong winctx, winexc;   /* X_WINPROC 2, 4 */
+	ulong winslice;         /* 6: it wants to hear of the timer, on this stack of 8 KB (its end); 0: no */
+	volatile ulong *winclock[2]; /* 5: the 200 Hz clock is written there */
 	int user;               /* a program: runs in ring 3 (not the AES's own) */
 	PD *share;              /* Pexec 4/104: it runs in its parent's memory too */
 	/* An AES that runs in its callers (XGEM): while a program is inside a call,

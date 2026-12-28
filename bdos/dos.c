@@ -440,6 +440,20 @@ static long call(const volatile long *a)
 	case 0x4E: return f_first(p1, w2);
 	case 0x4F: return f_next();
 	case 0x56: return f_rename(p2, p3);
+	case 0x119: {                           /* Pdomain */
+		struct pdx *x = pdx_of(run);
+		r = x->domain;
+		if (w1 >= 0)
+			x->domain = w1 != 0;
+		return r;
+	}
+	case 0x124: return d_pathconf(p1, w2);
+	case 0x128: return d_opendir(p1, w2);
+	case 0x129: return d_readdir(w1, (ulong)a[2], p3, 0, 0);
+	case 0x12A: return d_rewind((ulong)a[1]);
+	case 0x12B: return d_closedir((ulong)a[1]);
+	case 0x12C: return f_xattr(p2, (uint *)p3);
+	case 0x142: return d_readdir(w1, (ulong)a[2], p3, (uint *)a[4], (long *)a[5]);
 	case 0x57:                              /* Fdatime(buf, h, set) */
 		if (!(o = syshnd(w2)))
 			return EIHNDL;

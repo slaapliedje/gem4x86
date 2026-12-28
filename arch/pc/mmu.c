@@ -37,7 +37,7 @@ typedef ULONG pte_t;
 #define PT_RW 0x002UL
 #define PT_U  0x004UL
 #define PT_NOCACHE 0x018UL              /* PCD, PWT */
-#define IO_TABLES 40                    /* page tables for devices (mmu_map_io) */
+#define IO_TABLES 56                    /* page tables for devices (mmu_map_io) */
 #define PT_MODE_SHIFT 9                 /* bits 9-11: free for the OS */
 #define PT_MODE (7UL << PT_MODE_SHIFT)
 #define PT_ADDR(e) ((uintptr_t)((e) & ~(pte_t)(PAGE - 1)))
@@ -45,6 +45,7 @@ typedef ULONG pte_t;
 static pte_t *pdir;
 static pte_t *tpool, *tpool_end;        /* page tables not used yet */
 static bool paging;                     /* memory protection is on */
+static ULONG ram_end, vwin_end;         /* where RAM ends; the window's end (tos/vm86.h), 0: there is none */
 #ifndef __x86_64__
 static pte_t *odir;                     /* the open view (mmu_open_init); NULL: none */
 #endif
@@ -245,6 +246,73 @@ int arch_view(int all)
 int arch_view(int all) { (void)all; return 0; }
 #endif
 
+/* Memory at a second address, for the running program alone (X_VMAP): in the
+ * window at 4 MB, which TOS leaves free, or above the RAM. gemdos/proc.c sets
+ * them when another program runs, before anything of its memory is touched. */
+struct vmap { unsigned long v, p, n; };
+static struct vmap vmaps[8];
+static int nvmaps;
+
+void mmu_window(ULONG end);
+void mmu_window(ULONG end) { vwin_end = paging ? end : 0; }
+
+static void vpage(ULONG v, pte_t to)
+{
+	*entry(v) = to;
+#ifndef __x86_64__
+	if (odir && PT_ADDR(odir[v >> PT_SHIFT]) != PT_ADDR(pdir[v >> PT_SHIFT]))
+		((pte_t *)PT_ADDR(odir[v >> PT_SHIFT]))[v >> 12 & (PT_N - 1)] = to;
+#endif
+}
+
+bool arch_vmap_ok(unsigned long v, unsigned long n);
+bool arch_vmap_ok(unsigned long v, unsigned long n)
+{
+	if (!paging)
+		return false;
+	if (v >= 0x400000 && v + n <= vwin_end)
+		return true;
+	if (v < ((ram_end + 0xFFFF) & ~0xFFFFUL) || v + n > 0x80000000UL)
+		return false;
+	ULONG t = 0;                            /* new tables */
+	for (ULONG a = v & ~((1UL << PT_SHIFT) - 1); a < v + n; a += 1UL << PT_SHIFT)
+		t += !(pdir[a >> PT_SHIFT] & PT_P);
+	if ((ULONG)(tpool_end - tpool) < t * PT_N)
+		return false;
+	for (ULONG a = v; a < v + n; a += PAGE)
+		if (lookup(a))                  /* a device's */
+			return false;
+	return true;
+}
+
+void arch_vmaps(const struct vmap *m, int n);
+void arch_vmaps(const struct vmap *m, int n)
+{
+	for (int i = 0; i < nvmaps; i++)
+		for (ULONG a = 0; a < vmaps[i].n; a += PAGE) {
+			ULONG v = vmaps[i].v + a;
+			vpage(v, v < vwin_end ? v | PT_P | PT_RW : 0);
+		}
+	for (int i = 0; i < n; i++) {
+		vmaps[i] = m[i];
+		for (ULONG a = 0; a < m[i].n; a += PAGE)
+			vpage(m[i].v + a, (m[i].p + a) | PT_P | PT_RW | PT_U);
+	}
+	nvmaps = n;
+	arch_tlbflush();
+}
+
+/* Not where a device would look for it (DMA takes addresses for memory's) */
+bool arch_moved(const void *b, ULONG n);
+bool arch_moved(const void *b, ULONG n)
+{
+	ULONG a = (ULONG)(uintptr_t)b;
+	for (int i = 0; i < nvmaps; i++)
+		if (vmaps[i].v != vmaps[i].p && a < vmaps[i].v + vmaps[i].n && vmaps[i].v < a + n)
+			return true;
+	return false;
+}
+
 /* From arch_memory: RAM ends at *top. Take the tables from there, map, and
  * turn paging on. Boot word "nomemprot" leaves it off: no protection (in
  * long mode, which pages anyway: every page open to ring 3). */
@@ -256,6 +324,7 @@ void mmu_init(ULONG *top)
 		return;
 #endif
 	ULONG ram = *top;
+	ram_end = ram;
 	ULONG fbsize = fb.base ? (ULONG)fb.pitch * (ULONG)fb.height : 0;
 	ULONG span = 1UL << PT_SHIFT;
 	ULONG tables = (ram + span - 1) / span +

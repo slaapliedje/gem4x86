@@ -121,7 +121,7 @@ $(foreach v,$(VARIANTS),$(eval $(call VARIANT,$(v))))
 # (https://github.com/slaapliedje/tosx86-sdk) in the PATH: make pc
 PCCC     ?= i386-tos-gcc
 PCFLAGS  := $(BASEFLAGS) -DXGEM_PC -fno-strict-aliasing -Wno-int-conversion -Wno-pointer-sign
-PC_OBJ   := $(addprefix build/pc/, $(addsuffix .o, $(filter-out traps,$(XGEM_SRC)) pc pcfont))
+PC_OBJ   := $(addprefix build/pc/, $(addsuffix .o, $(filter-out traps,$(XGEM_SRC)) pc pcfont pc_fsel))
 PC_APPS  := XDESK.APP LAUNCH.PRG XCLOCK.APP XGEMPREF.APP STATUS.ACC
 build/pc/%.o: src/%.c src/*.h include/*.h
 	@mkdir -p build/pc

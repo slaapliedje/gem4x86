@@ -17,6 +17,13 @@ struct cdtoc {
 	unsigned first, tracks, end;       /* the first one's number, how many, the block after the last */
 	struct { unsigned start, control; } t[99];         /* control: 4 data, 0 sound */
 };
+/* op 2 (struct cdpacket *): a SCSI command straight to the drive, if it only reads or asks; not for images */
+struct cdpacket {
+	unsigned char c[12];
+	void *data;
+	unsigned max, got;              /* room there, what came */
+	unsigned char status, sense[18];        /* 0 good, 2: see sense */
+};
 /* op 0 (struct cdtoc *): the number of tracks, or an error
  *    1 (block, n, buffer): n blocks of 588 frames, 16 bits, left and right; at most 16 at once */
 #endif

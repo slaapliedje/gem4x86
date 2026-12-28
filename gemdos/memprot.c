@@ -134,6 +134,20 @@ void mp_resident(ulong keep)
 	dirty = 1;
 }
 
+_Bool mp_owns(ulong a, ulong n);
+_Bool mp_owned(struct proc *p, ulong a, ulong n);
+_Bool mp_owned(struct proc *p, ulong a, ulong n)
+{
+	for (MD *m = pmd.mp_mal; m; m = m->m_link)
+		if (m->m_own == p->pd && a >= (ulong)m->m_start && n <= m->m_length && a - (ulong)m->m_start <= m->m_length - n)
+			return 1;
+	return 0;
+}
+_Bool mp_owns(ulong a, ulong n)          /* the running program's own memory */
+{
+	return mp_owned(curproc, a, n);
+}
+
 /* Just before a return to ring 3 (gemdos/glue.c, arch/pc/cpu.c). Leaves
  * interrupts off. */
 void mp_sync(void)

@@ -44,6 +44,28 @@ static void walk(char *path)
 	Fsetdta(old);
 	*e = 0;
 }
+/* The same by Dreaddir, for a program that knows long names */
+static void walk_long(char *path)
+{
+	char b[300], *e = path + strlen(path);
+	long h = Dopendir(path, 0);
+	if (h < 0) { fprintf(o, "Dopendir %s %ld\n", path, h); return; }
+	while (Dreaddir(sizeof b, h, b) == 0) {
+		unsigned short x[26];
+		if (b[4] == '.') continue;
+		sprintf(e, "%s", b + 4);
+		long r = Fxattr(0, path, x);
+		if (r < 0) fprintf(o, "Fxattr %s %ld\n", path, r);
+		else if (x[20] & 16) { strcat(e, "\\"); walk_long(path); }
+		else {
+			long f = Fopen(path, 0), n = f < 0 ? -1 : Fseek(0L, (short)f, 2);
+			if (f >= 0) Fclose((short)f);
+			fprintf(o, "%s %ld long\n", path + 3, n);
+		}
+	}
+	*e = 0;
+	Dclosedir(h);
+}
 int main(void)
 {
 	char path[300], id[32], last[32] = "";
@@ -81,6 +103,11 @@ int main(void)
 		nf = nd = 0;
 		sprintf(path, "%c:\\", drv);
 		walk(path);
+		Pdomain(1);
+		sprintf(path, "%c:\\", drv);
+		walk_long(path);
+		Pdomain(0);
+		sprintf(path, "%c:\\", drv);
 		fprintf(o, "END %ld files, %ld folders\n", nf, nd);
 		sprintf(path, HELLO64 ? "%c:\\PROG\\HELLO64.PRG" : "%c:\\PROG\\HELLO.PRG", drv);
 		r = Pexec(0, path, "", 0L);

@@ -44,6 +44,7 @@ bool raw_key(UBYTE code, bool e0, bool released)        /* true: taken */
 	return true;
 }
 
+static int pressed;
 bool raw_mouse(int b, int x, int y);
 bool raw_mouse(int b, int x, int y)                     /* b as the IKBD's: 2 left, 1 right */
 {
@@ -52,6 +53,7 @@ bool raw_mouse(int b, int x, int y)                     /* b as the IKBD's: 2 le
 	dx += x;
 	dy += y;
 	buttons = (b >> 1 & 1) | (b & 1) << 1;
+	pressed |= buttons;
 	return true;
 }
 
@@ -59,6 +61,10 @@ bool raw_mouse(int b, int x, int y)                     /* b as the IKBD's: 2 le
 extern UBYTE vesa_low[1536];
 bool fb_can_again(void);                /* fb.c */
 LONG v86_ldt(ULONG n, ULONG lo, ULONG hi);      /* v86.c */
+void x86_fsbase(ULONG base);                    /* gemdos/proc.c */
+long x86_vmap(ULONG v, ULONG p, ULONG n);
+long x86_winproc(ULONG op, ULONG pid, ULONG its, ULONG here, ULONG n);
+long x86_share(ULONG op, const char *name, ULONG a, ULONG n);
 void fb_again(void);
 LONG gus_xbios(ULONG op, ULONG a, ULONG b, ULONG c);    /* snd/gus.c */
 void gus_ended(int pid);
@@ -406,6 +412,19 @@ bool vmio_xbios(const LONG *a, LONG *r)
 	}
 #endif
 #ifndef __x86_64__
+	case X_VMAP:
+		*r = x86_vmap(at, at2, (ULONG)a[3]);
+		return true;
+	case X_WINSHARE:
+		*r = x86_share(at, (const char *)(uintptr_t)at2, (ULONG)a[3], (ULONG)a[4]);
+		return true;
+	case X_WINPROC:
+		*r = x86_winproc(at, at2, (ULONG)a[3], (ULONG)a[4], (ULONG)a[5]);
+		return true;
+	case X_WINFS:
+		x86_fsbase(at);
+		*r = 0x3B;
+		return true;
 	case X_VMLDT:
 		*r = v86_ldt(at, at2, (ULONG)a[3]);
 		return true;
@@ -449,7 +468,8 @@ bool vmio_xbios(const LONG *a, LONG *r)
 				LONG *m = (LONG *)(uintptr_t)at2;
 				m[0] = dx;
 				m[1] = dy;
-				m[2] = buttons;
+				m[2] = buttons | pressed;       /* also one that was over before anybody asked */
+				pressed = 0;
 				dx = dy = 0;
 				*r = 1;
 			}

@@ -23,7 +23,7 @@
 #include "net.h"
 
 enum { R_HELLO, R_PEEK, R_POKE, R_IN, R_OUT, R_PCIR, R_PCIW, R_LOG, R_KEY, R_MOUSE, R_SCREEN, R_REBOOT, R_CPUID,
-       R_STAGE, R_UNSTAGE, R_FILE, R_STATE, R_PALETTE };
+       R_STAGE, R_UNSTAGE, R_FILE, R_STATE, R_PALETTE, R_SNAP };
 #define DATA 1024                       /* at most in a packet */
 #define STAGE 32768u
 
@@ -31,6 +31,8 @@ struct packet { char magic[4]; ULONG seq, op, a, b, c; UBYTE data[DATA + 8]; };
 
 static uint64_t key[2], nonce;
 static bool open_;
+#define SNAP_MEMORY 0x180000u
+extern void *snap_memory;               /* arch/pc/pc.c */
 static ULONG stage_seq;
 static uint64_t stage_seen;             /* the 64 numbers up to stage_seq: which came */
 static ULONG last, last_result;         /* of the commands that change something */
@@ -269,6 +271,18 @@ void remote_packet(UBYTE *q, int len)
 		ULONG s[6] = { (ULONG)(uintptr_t)fb.base, (ULONG)fb.width, (ULONG)fb.height, (ULONG)fb.pitch, (ULONG)fb.bpp, sv.hz_200 };
 		memcpy(reply.data, s, sizeof s);
 		answer(p.seq, fb.base != NULL, sizeof s);
+		return;
+	}
+	case R_SNAP: {                                  /* c rows of so many bytes (c: rows << 16 | bytes), b apart, copied in one go; where to */
+		ULONG rows = p.c >> 16, n4 = (p.c & 0xFFFF) / 4, at = p.a, k = 0;
+		if (!snap_memory || rows * n4 * 4 > SNAP_MEMORY || !can(p.a, p.b * rows)) {
+			answer(p.seq, 0, 0);
+			return;
+		}
+		for (ULONG y = 0; y < rows; y++, at += p.b)
+			for (ULONG x = 0; x < n4; x++)
+				((ULONG *)snap_memory)[k++] = ((const volatile ULONG *)(uintptr_t)at)[x];
+		answer(p.seq, (ULONG)(uintptr_t)snap_memory, 0);
 		return;
 	}
 	case R_PALETTE:

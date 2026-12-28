@@ -510,7 +510,10 @@ static void srv_keys(void)
             WORD ws = key_workspace(), mx, my, mb, mk, h;
             get_mouse(ws, &mx, &my, &mb, &mk);
             h = win_find(ws, mx, my);
-            if (h > 0 && win_get(h) && !raw)
+            if (h > 0 && win_get(h) && win_get(h)->is_dlg) {        /* a dialog has no arrows: it gets the key */
+                d[0] = (WORD)(scan << 8); d[1] = ks;
+                post_event(app_by_apid(win_get(h)->owner), EV_KEY, d, 2);
+            } else if (h > 0 && win_get(h) && !raw)
                 send_msg8(win_get(h)->owner, WM_ARROWED, h,
                           scan == 0x59 ? WA_UPLINE : scan == 0x5A ? WA_DNLINE : scan == 0x5C ? WA_LFLINE : WA_RTLINE, 0, 0, 0);
             continue;

@@ -103,6 +103,7 @@ HOST_GD  := -m32 $(GD_CFLAGS) -DHOSTED -ffreestanding -O1 -g -fno-omit-frame-poi
 include sdk/sdk.mk
 include m68k/m68k.mk
 include dos/dos.mk
+include win/win.mk
 
 # --- Programs (.PRG for gem4x86) -------------------------------------------------
 # Linked at 0 with their relocations kept; tools/elf2prg.py writes the PRG.

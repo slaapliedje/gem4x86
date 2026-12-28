@@ -40,7 +40,7 @@ int main(void)
 	graf_mouse(BUSYBEE, 0);
 	if (Fsfirst("BOMB68K.BEE", 0) == 0)
 		return 0;                       /* and leaves it at that */
-	i = *(volatile short *)0xE00000L;
+	i = *(volatile short *)0x70000000L;
 	h = (int)Fcreate("NOT.OUT", 0);         /* not reached */
 	return i + h;
 }

@@ -1,6 +1,6 @@
 /* Musashi's configuration for the 68k runner (MUSASHI_CNF), and the memory
  * functions it calls, inline: a 68k address is the same address here, its
- * contents big-endian. Below 0x800 lie the program's own vectors and system
+ * contents big-endian. Below 64 KB lie the program's own vectors and system
  * variables (run68k.c's low[]), and from io_base up its I/O registers. */
 #ifndef RUN68K_MUSASHI_H
 #define RUN68K_MUSASHI_H
@@ -45,7 +45,7 @@ int escape68(int opcode);
 #define M68K_FPU_EXTRA(op, dst, src, fpcr) m68k_fpu_extra(op, dst, src, fpcr)
 #define M68K_FPU_EXTRA_DECL int m68k_fpu_extra(unsigned, floatx80 *, const floatx80 *, unsigned)
 
-#define LOWTOP 0x800u
+#define LOWTOP 0x10000u                 /* (TOS keeps its own data from 0x800 on: some programs look there, some put things there) */
 extern unsigned int io_base;
 unsigned int slow_read(unsigned int a, int size);
 void slow_write(unsigned int a, unsigned int v, int size);

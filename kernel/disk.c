@@ -116,6 +116,13 @@ void cd_register(struct cdrom *c)
 	}
 }
 
+extern void fs_stale(short drv, ULONG sector, ULONG n) __attribute__((weak));   /* bdos/fat.c */
+void disk_cd_stale(ULONG sector, ULONG n)
+{
+	if (cddev > 0 && fs_stale)
+		fs_stale((short)cddev, sector, n);
+}
+
 /* A machine without a CD drive gets one for its first image. */
 int cd_letter(bool make)
 {
@@ -228,12 +235,20 @@ void disk_init(void)
 }
 
 /* Transfer in pieces the unit's UWORD count can hold. */
-static LONG unit_xfer(struct blkdev *u, bool write, ULONG lba, ULONG count, void *buf)
+extern bool arch_moved(const void *b, ULONG n) __attribute__((weak));   /* arch/pc/mmu.c */
+
+/* reads: commands, sectors, 200ths of a second; writes: the same. For the remote link (tools/) */
+extern ULONG disk_stats[6];
+ULONG disk_stats[6];
+
+static LONG unit_xfer1(struct blkdev *u, bool write, ULONG lba, ULONG count, void *buf)
 {
 	UBYTE *p = buf;
 	while (count) {
 		UWORD n = count > 0x4000 ? 0x4000 : (UWORD)count;
+		ULONG t0 = sv.hz_200;
 		LONG r = write ? u->write(u, lba, n, p) : u->read(u, lba, n, p);
+		disk_stats[write ? 3 : 0]++, disk_stats[write ? 4 : 1] += n, disk_stats[write ? 5 : 2] += sv.hz_200 - t0;
 		if (r < 0)
 			return r;
 		lba += n;
@@ -241,6 +256,27 @@ static LONG unit_xfer(struct blkdev *u, bool write, ULONG lba, ULONG count, void
 		p += (ULONG)n * 512;
 	}
 	return E_OK;
+}
+
+static LONG unit_xfer(struct blkdev *u, bool write, ULONG lba, ULONG count, void *buf)
+{
+	static UBYTE own[4096] __attribute__((aligned(4096)));
+	if (!arch_moved || !arch_moved(buf, count * 512))
+		return unit_xfer1(u, write, lba, count, buf);
+	for (UBYTE *b = buf; count;) {          /* a page at a time: a device can't write there itself */
+		ULONG n = count < 8 ? count : 8;
+		if (write)
+			memcpy(own, b, n * 512);
+		LONG r = unit_xfer1(u, write, lba, n, own);
+		if (r < 0)
+			return r;
+		if (!write)
+			memcpy(b, own, n * 512);
+		b += n * 512;
+		lba += n;
+		count -= n;
+	}
+	return 0;
 }
 
 static LONG unit_io(struct drive *dr, bool write, ULONG lba, ULONG count, void *buf, WORD dev)
@@ -279,7 +315,9 @@ static LONG default_getbpb(WORD dev)
 	UWORD spf = le16(secbuf + 0x16);
 	if (!nsects)
 		nsects = le32(secbuf + 0x20);
-	if (bps != 512 || !spc || !spf || !reserved)    /* records are 512 bytes here */
+	if (!reserved)                          /* old ST floppies */
+		reserved = 1;
+	if (bps != 512 || !spc || !spf)    /* records are 512 bytes here */
 		return 0;
 	if (nsects > dr->size)
 		nsects = dr->size;
@@ -432,6 +470,12 @@ LONG disk_io(WORD dev, bool write, ULONG sector, ULONG n, void *buf)
 	/* a CD that can't be written is no disk error */
 	LONG r = dev == cddev ? unit_xfer(dr->unit, write, sector, n, buf) : unit_io(dr, write, dr->start + sector, n, buf, dev);
 	return r < 0 ? r : E_OK;
+}
+
+int disk_longname(WORD dev, ULONG sector, UWORD off, char *to);
+int disk_longname(WORD dev, ULONG sector, UWORD off, char *to)  /* for bdos/: names no FAT directory has */
+{
+	return (UWORD)dev < NDRIVES && dev == cddev && cdfs_longname(sector, off, to);
 }
 
 static LONG default_mediach(WORD dev)

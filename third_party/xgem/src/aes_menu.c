@@ -550,6 +550,8 @@ static WORD track_box(WORD ws, WORD vh, OBJECT *t, WORD box, WORD *title_change,
     LEVEL lv[NLEVELS];
     WORD n = 1, mx, my, mb, ks, was_down, sel = NIL, k, it, waiting = NIL;
     ULONG since = 0;                    /* the pointer rests on this item since */
+    ULONG opened = g_hz200;
+    WORD x0, y0;
     int fresh;
 
     kmemset(&lv[0], 0, sizeof lv[0]);
@@ -557,6 +559,7 @@ static WORD track_box(WORD ws, WORD vh, OBJECT *t, WORD box, WORD *title_change,
     lev_rect(&lv[0]);
     trk_tree = t; trk_box = box;
     get_mouse(ws, &mx, &my, &mb, &ks);
+    x0 = mx; y0 = my;
     was_down = mb & 1;
     *title_change = NIL;
     for (;;) {
@@ -598,6 +601,8 @@ static WORD track_box(WORD ws, WORD vh, OBJECT *t, WORD box, WORD *title_change,
         }
         if (!(mb & 1) && was_down) {                    /* released after a press-drag */
             was_down = 0;
+            /* a quick click that opened a popup leaves it open */
+            if ((LONG)(g_hz200 - opened) * 5 < 400 && mx - x0 < 4 && x0 - mx < 4 && my - y0 < 4 && y0 - my < 4) continue;
             if (it != NIL && !att_find(lv[k].t, it)) { sel = it; trk_tree = lv[k].t; trk_box = lv[k].box; break; }
         }
         aes_sleep(20);

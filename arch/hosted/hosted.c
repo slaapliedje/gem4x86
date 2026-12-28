@@ -157,6 +157,17 @@ const char *arch_cmdline(void) { return cmdline; }
 
 /* The TPA is a block of this process's memory. */
 #define HOSTED_TPA (16u << 20)
+void *arch_big(ULONG bytes)
+{
+	static char mem[0x150000] __attribute__((aligned(4096)));
+	static ULONG next;
+	void *p = mem + next;
+	next += (bytes + 0xFFF) & ~0xFFFu;
+	if (next > sizeof mem)
+		abort();
+	return p;
+}
+
 void arch_memory(void)
 {
 	static void *tpa;

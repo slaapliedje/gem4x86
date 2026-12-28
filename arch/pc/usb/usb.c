@@ -119,11 +119,16 @@ static void keyboard(struct usbin *x, int len)
 	memcpy(x->last, r, 8);
 }
 
+void bios_wheel(int right, int down);           /* kernel/kbd.c */
+
 static void mouse(struct usbin *x, int len)
 {
 	const UBYTE *r = x->buf;
 	if (len >= 3)                           /* bit 0 left, bit 1 right, y down; the IKBD has them swapped */
 		bios_mouse((r[0] & 1) << 1 | (r[0] >> 1 & 1), (signed char)r[1], (signed char)r[2]);
+	if (len >= 4)                           /* most send the wheel after that; up is positive */
+		for (int z = (signed char)r[3], n = 0; z && n < 4; z += z < 0 ? 1 : -1, n++)
+			bios_wheel(0, -z);
 }
 
 /* ---- devices ---------------------------------------------------------------------- */

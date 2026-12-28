@@ -59,7 +59,7 @@ void mem_keep(PD *owner);               /* Ptermres: nobody's from now on, and n
 /* ---- files (fat.c) ------------------------------------------------------------------- */
 
 #define NUMSTD   6                      /* handles 0 to 5: con, con, aux, prn, con, con */
-#define OPNFILES 64                     /* handles a process can have */
+#define OPNFILES 256                    /* handles a process can have */
 #define NDRV     26
 
 typedef struct vol VOL;
@@ -113,6 +113,12 @@ long f_attrib(const char *path, int set, int attr);
 long f_datime(OFD *o, uint *t, int set);
 long f_first(const char *path, int attr);
 long f_next(void);
+long f_xattr(const char *path, uint *x);
+long d_opendir(const char *path, int flag);
+long d_readdir(int len, ulong h, char *buf, uint *x, long *xr);
+long d_rewind(ulong h);
+long d_closedir(ulong h);
+long d_pathconf(const char *path, int which);
 long d_create(const char *path);
 long d_delete(const char *path);
 long d_setpath(const char *path);
@@ -127,6 +133,7 @@ struct pdx {                            /* what the kernel keeps of a process: n
 	PD *pd;
 	OFD *uft[OPNFILES];
 	struct cwd cwd[NDRV];
+	uchar domain;                   /* Pdomain: 1 it knows of long file names */
 };
 struct pd {                             /* the basepage */
 	char *p_lowtpa, *p_hitpa;

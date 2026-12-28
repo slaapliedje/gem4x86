@@ -36,7 +36,7 @@ def sip(key, data, extra):
     rounds(4)
     return v0 ^ v1 ^ v2 ^ v3
 
-HELLO, PEEK, POKE, IN, OUT, PCIR, PCIW, LOG, KEY, MOUSE, SCREEN, REBOOT, CPUID, STAGE, UNSTAGE, FILE, STATE, PALETTE = range(18)
+HELLO, PEEK, POKE, IN, OUT, PCIR, PCIW, LOG, KEY, MOUSE, SCREEN, REBOOT, CPUID, STAGE, UNSTAGE, FILE, STATE, PALETTE, SNAP = range(19)
 BLOCK, STAGE_SIZE = 1024, 32768
 
 class Dead(Exception): pass
@@ -223,6 +223,26 @@ def main(a):
             if not d:
                 if a != ["follow"]: break
                 time.sleep(0.3)
+    elif c == "glide":                                          # what a game shows on a Voodoo 3, whole: glide FILE.png [HOW MANY]
+        from PIL import Image
+        reg = 0
+        for d in range(32):                                     # the card: 121A:0005 or 0003 on bus 0 or 1
+            for b in (1, 0):
+                d4 = k.call(PCIR, b << 8 | d << 3)[1]
+                if d4[:2] == b"\x1a\x12": reg, mem = (x & ~15 for x in struct.unpack_from("<II", d4, 0x10))
+        if not reg: sys.exit("no 3dfx card")
+        rd = lambda o: struct.unpack("<I", k.read(reg + o, 4))[0]
+        for i in range(int(a[1]) if len(a) > 1 else 1):
+            cfg, scr, stride, cur, lc = rd(0x5C), rd(0x98), rd(0xE8), rd(0xFC), rd(0x0C)
+            if not cfg >> 8 & 1: sys.exit("no game has the card")
+            w, h, tb, ls, ss = scr & 0xFFF, scr >> 12 & 0xFFF, (lc & 0x1FFF) * 4096, 1024 << (lc >> 13 & 7), lc >> 16 & 0x7F
+            t = ((cur & 0xFFFFFF) - tb) // 4096; at = mem + tb + t // ss * 32 * ls + t % ss * 128
+            to, _ = k.call(SNAP, at, ls, h << 16 | w * 2)
+            if not to: sys.exit("it can't be copied")
+            d = k.read(to, w * 2 * h); o = bytearray()
+            for (v,) in struct.iter_unpack("<H", d): o += bytes(((v >> 11) * 255 // 31, (v >> 5 & 63) * 255 // 63, (v & 31) * 255 // 31))
+            n = a[0] if i == 0 else a[0].replace(".png", f"-{i}.png")
+            Image.frombytes("RGB", (w, h), bytes(o)).save(n); print(f"{n}: {w} x {h}")
     elif c == "shot": shot(k, a[0])
     elif c == "type":
         for ch in a[0]:

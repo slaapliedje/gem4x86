@@ -8,8 +8,10 @@
  * FAT entry 32, so they fit where they are. Which blocks are directories is noted
  * when their parent is read, and GEMDOS gets to them in no other way.
  *
- * Names are the disc's 8.3 ones; a longer one becomes ABCDE~nn with the record's
- * number. Joliet and Rock Ridge names, UDF, sound: not yet. */
+ * Names of 8 and 3 characters are the disc's; a longer one becomes ABCDE~nn with
+ * the record's number. The long ones GEMDOS gets by cdfs_longname: Joliet's (a
+ * second tree of directories, which is used if it is there), Rock Ridge's, or
+ * the plain ones if they are long. UDF: not yet. */
 #include <tos/disk.h>
 #include <tos/kprintf.h>
 #include <tos/kstring.h>
@@ -22,6 +24,7 @@
 
 static struct cdrom *cd, *drive;
 static bool mounted;
+static bool joliet;
 static ULONG blocks, fatsz, root;       /* of the disc; sectors of the FAT; the root's block */
 static ULONG seen[NSEEN], nseen;
 static UBYTE block[2048] __attribute__((aligned(16))), work[2048];
@@ -46,8 +49,11 @@ static bool note(ULONG b, ULONG n)      /* a directory; false: no more room */
 		return false;
 	for (ULONG i = 0; i < n; i++) {
 		ULONG *s = slot(b + i);
-		if (*s == EMPTY)
+		if (*s == EMPTY) {
 			nseen++;
+			if (mounted)            /* GEMDOS may have it from before, as it is on the disc: it reads ahead */
+				disk_cd_stale(RESERVED + fatsz + (b + i) * 4, 4);
+		}
 		*s = (b + i) | (i == n - 1 ? LAST : 0);
 	}
 	return true;
@@ -76,15 +82,23 @@ static LONG mount(void)
 	LONG r = cd->open(cd, &start, &size);   /* the last session; the disc's blocks */
 	if (r != E_OK)
 		return r;
+	ULONG first = 0, second = 0;
 	for (ULONG i = 16; i < 32; i++) {
 		if ((r = get(start + i)) != E_OK)
 			return r;
 		if (memcmp(block + 1, "CD001", 5) || block[0] == 255)
-			return EDRVNR;                  /* sound, or a file system unknown here */
-		if (block[0] == 1)
 			break;
+		if (block[0] == 1 && !first)
+			first = start + i;
+		if (block[0] == 2 && block[88] == '%' && block[89] == '/' && (block[90] == '@' || block[90] == 'C' || block[90] == 'E'))
+			second = start + i;
 	}
-	if (block[0] != 1 || le16(block + 128) != 2048)
+	if (!first)                             /* sound, or a file system unknown here */
+		return EDRVNR;
+	joliet = second != 0;
+	if ((r = get(joliet ? second : first)) != E_OK)
+		return r;
+	if (le16(block + 128) != 2048)
 		return EDRVNR;
 	blocks = le32(block + 80);
 	if (blocks < size)                      /* files of several sessions, and images that say too little */
@@ -151,6 +165,67 @@ static void shorten(UBYTE *d, const UBYTE *s, int l, ULONG n)
 		d[0] = 5;
 }
 
+/* A record's name in to (256 bytes), without its version; its length */
+static int name_of(const UBYTE *r, char *to)
+{
+	int l = r[32], n = 0;
+	const UBYTE *s = r + 33;
+	if (joliet)
+		for (int i = 0; i + 1 < l; i += 2) {
+			UWORD c = (UWORD)(s[i] << 8 | s[i + 1]);
+			to[n++] = (char)(c < 0x80 || (c >= 0xA0 && c < 0x100) ? c : '_');
+		}
+	else {
+		/* Rock Ridge: NM fields in what follows the name */
+		for (int at = 33 + l + !(l & 1); at + 5 <= r[0] && r[at + 2] >= 4 && at + r[at + 2] <= r[0]; at += r[at + 2])
+			if (r[at] == 'N' && r[at + 1] == 'M' && !(r[at + 4] & 6))
+				for (int k = 5; k < r[at + 2] && n < 255; k++)
+					to[n++] = (char)r[at + k];
+		if (n)
+			return to[n] = 0, n;
+		for (; n < l; n++)
+			to[n] = (char)s[n];
+	}
+	for (int i = 0; i < n; i++)
+		if (to[i] == ';')
+			n = i;
+	while (n > 1 && to[n - 1] == '.')
+		n--;
+	to[n] = 0;
+	return n;
+}
+
+/* The long name of the entry at `off' in a sector of a directory, if it has one that is more than its short one */
+bool cdfs_longname(ULONG s, UWORD off, char *to)
+{
+	if (!mounted || s < RESERVED + fatsz)
+		return false;
+	s -= RESERVED + fatsz;
+	ULONG want = s % 4 * 16 + off / 32u, at = 0;
+	if (*slot(s / 4) == EMPTY || get(s / 4) != E_OK)
+		return false;
+	for (ULONG n = 0; at + 34 <= 2048; n++) {
+		const UBYTE *r = block + at;
+		if (r[0] < 34 || at + r[0] > 2048 || r[32] + 33u > r[0])
+			return false;
+		if (n < want) {
+			at += r[0];
+			continue;
+		}
+		if (r[32] == 1 && r[33] < 2)
+			return false;
+		int l = name_of(r, to), dot = -1;
+		bool plain = true;
+		for (int i = 0; i < l; i++) {
+			plain &= (UBYTE)to[i] > ' ' && !(to[i] >= 'a' && to[i] <= 'z') && !(to[i] == '.' && dot >= 0);
+			if (to[i] == '.')
+				dot = i;
+		}
+		return !(plain && (dot < 0 ? l <= 8 : dot <= 8 && l - dot <= 4));
+	}
+	return false;
+}
+
 /* block[] holds the directory block b: work[] gets the same as a FAT directory */
 static void convert(ULONG b, bool last)
 {
@@ -183,7 +258,12 @@ static void convert(ULONG b, bool last)
 				continue;
 			if (dir && (!size || !note(ext, clamp(size))))
 				continue;
-			shorten(e, r + 33, r[32], (b * 64 + n) % 1296);
+			if (joliet) {
+				static char nm[256];
+				int l = name_of(r, nm);
+				shorten(e, (const UBYTE *)nm, l, (b * 64 + n) % 1296);
+			} else
+				shorten(e, r + 33, r[32], (b * 64 + n) % 1296);
 		}
 		e[11] = (UBYTE)(1 | (r[25] & 1 ? 2 : 0) | (dir ? 0x10 : 0));
 		ULONG y = r[18] < 80 ? 80 : r[18], date = (y - 80) << 9 | (ULONG)(r[19] & 15) << 5 | (r[20] & 31);
@@ -236,13 +316,17 @@ static LONG sector(ULONG s, UBYTE *p)   /* one that is not simply the disc's */
 	return E_OK;
 }
 
-static LONG cd_xfer(struct blkdev *d, ULONG s, UWORD count, void *buf)
+static LONG cd_xfer(struct blkdev *d, ULONG s0, UWORD count0, void *buf)
 {
-	UBYTE *p = buf;
 	LONG r;
+	ULONG s, known;
+	UWORD count;
+	UBYTE *p;
 	(void)d;
 	if (!mounted && (r = mount()) != E_OK)
 		return r;
+again:
+	s = s0, count = count0, p = buf, known = nseen;
 	while (count) {
 		ULONG n = 1;
 		if (s >= total())
@@ -274,6 +358,8 @@ static LONG cd_xfer(struct blkdev *d, ULONG s, UWORD count, void *buf)
 		p += 512 * n;
 		count = (UWORD)(count - n);
 	}
+	if (known != nseen && count0 > 1)       /* a folder turned up: perhaps in what is already done */
+		goto again;
 	return E_OK;
 }
 

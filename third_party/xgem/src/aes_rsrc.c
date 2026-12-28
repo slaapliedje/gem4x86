@@ -243,6 +243,25 @@ WORD pending_claim(WORD ppid, APP *a)
     return ws;
 }
 
+#ifdef XGEM_PC
+/* an .EXE that is a Windows program with windows: it comes to the AES like any GEM program */
+static int win_gui(const char *path)
+{
+    const char *e = path + kstrlen(path);
+    UBYTE b[96];
+    long fd, at;
+    int yes = 0;
+    if (e - path < 5 || kstricmp(e - 4, ".EXE") || (fd = Fopen(path, 0)) < 0) return 0;
+    if (Fread((short)fd, 64, b) == 64 && b[0] == 'M' && b[1] == 'Z') {
+        at = *(long *)(b + 60);
+        if (at >= 64 && Fseek(at, (short)fd, 0) == at && Fread((short)fd, 96, b) == 96)
+            yes = b[0] == 'P' && b[1] == 'E' && !b[2] && !b[3] && b[92] == 2;     /* its subsystem */
+    }
+    Fclose((short)fd);
+    return yes;
+}
+#endif
+
 long launch_program(WORD ws, const char *path, const char *tail, int isgem, int isacc)
 {
     WORD i;
@@ -256,6 +275,9 @@ long launch_program(WORD ws, const char *path, const char *tail, int isgem, int 
     if (tail) kmemcpy(t, tail, (UBYTE)tail[0] + 1 < 127 ? (UBYTE)tail[0] + 1 : 127);
     kstrncpy0(prog, path, sizeof prog);
 
+#ifdef XGEM_PC
+    if (!isgem && win_gui(path)) isgem = 1;
+#endif
     if (!isgem && G.tosrun[0]) {
         /* TOS/TTP program: run it inside the configured console (MSTerm) */
         char nt[128];
@@ -419,13 +441,11 @@ WORD shel_dispatch(WORD op, WORD *in, WORD *out, void **ain, void **aout)
  * workspaces it is drawn with the 3D grey look; elsewhere flat.  It runs
  * in an AES dialog window, so only the calling program waits.
  */
+#ifndef XGEM_PC          /* the PC has its own: pc_fsel.c */
 #define FS_ROWS  10
 #define FS_MAX   256
 #define FS_PATHW 36
 
-#ifdef XGEM_PC
-#define FS_GROW (th_get(app_ws(cur_app()))->look == LK_TOS4 && th_get(app_ws(cur_app()))->is3d ? 2 : 0)
-#endif
 enum { FS_ROOT, FS_TITLE, FS_DIRL, FS_PATH, FS_SELL, FS_FILE, FS_DRVL, FS_LIST,
        FS_CLOSER, FS_MASK, FS_ROW0,
        FS_UP = FS_ROW0 + FS_ROWS, FS_TRACK, FS_KNOB, FS_DOWN,
@@ -499,35 +519,8 @@ static void fs_read(FSEL *f)
 }
 
 /* "NAME    .EXT" columns, folders marked with the TOS folder glyph */
-#ifdef XGEM_PC
-/* The field's template has the dot: its text is the name padded to eight and
- * the extension, as with Atari's file selector. */
-static void fs_name_in(char *to, const char *name)
-{
-    WORD n = 0;
-    while (*name && *name != '.' && n < 8) to[n++] = *name++;
-    while (*name && *name != '.') name++;
-    if (*name == '.' && name[1]) {
-        while (n < 8) to[n++] = ' ';
-        for (name++; *name && n < 11; ) to[n++] = *name++;
-    }
-    to[n] = 0;
-}
-
-static void fs_name_out(char *to, const char *text)
-{
-    WORD i, n = 0, len = (WORD)kstrlen(text);
-    for (i = 0; i < len && i < 8; i++) if (text[i] != ' ') to[n++] = text[i];
-    if (len > 8 && text[8] != ' ') {
-        to[n++] = '.';
-        for (; i < len && i < 11; i++) if (text[i] != ' ') to[n++] = text[i];
-    }
-    to[n] = 0;
-}
-#else
 #define fs_name_in(to, name)  kstrncpy0(to, name, 14)
 #define fs_name_out(to, text) kstrcpy(to, text)
-#endif
 
 static void fs_rows(FSEL *f)
 {
@@ -551,13 +544,7 @@ static void fs_rows(FSEL *f)
             if (dot) { r[10] = '.'; for (c = 0; c < 3 && dot[1 + c]; c++) r[11 + c] = dot[1 + c]; }
         }
         o[FS_ROW0 + i].ob_flags |= OF_SELECTABLE | OF_TOUCHEXIT;
-#ifdef XGEM_PC
-        char nm83[14];
-        fs_name_in(nm83, f->names[k]);
-        if (!kstricmp(nm83, f->ftext)) o[FS_ROW0 + i].ob_state = OS_SELECTED;
-#else
         if (!kstricmp(f->names[k], f->ftext)) o[FS_ROW0 + i].ob_state = OS_SELECTED;
-#endif
     }
     /* scroll bar knob */
     {
@@ -569,9 +556,6 @@ static void fs_rows(FSEL *f)
         }
         o[FS_KNOB].ob_height = kh;
         o[FS_KNOB].ob_y = o[FS_TRACK].ob_y + ky;
-#ifdef XGEM_PC
-        o[FS_KNOB].ob_height -= 2 * FS_GROW; o[FS_KNOB].ob_y += FS_GROW;
-#endif
     }
 }
 
@@ -642,15 +626,6 @@ static void fs_build(FSEL *f, WORD cw, WORD ch, const char *title)
             if (i >= n) { f->drv[i][0] = 0; o[FS_DRV0 + i].ob_flags |= OF_HIDETREE; }
         }
     }
-#ifdef XGEM_PC
-    if (FS_GROW) {                      /* what is 3D is drawn 2 pixels larger: these stand close together */
-        for (i = FS_CLOSER; i < FS_NOBJ; i++)
-            if ((o[i].ob_flags & OF_FL3DMASK) == OF_FL3DACT && i != FS_OK && i != FS_CANCEL) {
-                o[i].ob_x += 2; o[i].ob_width -= 4;
-                if (i != FS_KNOB) { o[i].ob_y += 2; o[i].ob_height -= 4; }
-            }
-    }
-#endif
     (void)dbw;
     mk(o, FS_OK, G_BUTTON, OF_SELECTABLE | OF_EXIT | OF_DEFAULT | OF_FL3DACT, (LONG)"OK", W / 2 - 11 * cw, by, 9 * cw, bh);
     mk(o, FS_CANCEL, G_BUTTON, OF_SELECTABLE | OF_EXIT | OF_FL3DACT, (LONG)"Cancel", W / 2 + 2 * cw, by, 9 * cw, bh);
@@ -823,12 +798,17 @@ static WORD do_fsel(char *path, char *file, WORD *button, const char *title)
     kfree(f);
     return 1;
 }
+#endif
 
 WORD fsel_dispatch(WORD op, WORD *in, WORD *out, void **ain, void **aout)
 {
     WORD b = 0, r;
     (void)in; (void)aout;
+#ifdef XGEM_PC
+    r = pc_fsel(ain[0], ain[1], &b, op == 91 ? ain[2] : NULL);
+#else
     r = do_fsel(ain[0], ain[1], &b, op == 91 ? ain[2] : NULL);
+#endif
     out[1] = b;
     return r;
 }

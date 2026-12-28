@@ -385,6 +385,10 @@ WORD  objc_dispatch(WORD op, WORD *in, WORD *out, void **ain, void **aout);
 WORD  form_dispatch(WORD op, WORD *in, WORD *out, void **ain, void **aout);
 WORD  graf_dispatch(WORD op, WORD *in, WORD *out, void **ain, void **aout);
 WORD  do_form(OBJECT *tree, WORD start);
+#ifdef XGEM_PC
+int   form_press(WORD ws, WORD vh, OBJECT *tree, WORD obj);
+WORD  pc_fsel(char *path, char *file, WORD *button, const char *title);      /* pc_fsel.c */
+#endif
 WORD  do_alert(WORD def, const char *str);
 void  graf_drag(WORD ws, WORD vh, WORD w, WORD h, WORD sx, WORD sy,
                 const GRECT *bound, WORD *x, WORD *y);

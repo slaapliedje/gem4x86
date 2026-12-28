@@ -33,6 +33,8 @@ extern unsigned long arch_irq_save(void);
 extern void arch_irq_restore(unsigned long);
 extern void arch_idle(void);
 extern void arch_kstack(void *top);
+extern void arch_fsload(void) __attribute__((weak));
+extern void arch_fsbase(ulong base) __attribute__((weak));      /* arch/pc */
 #define ARCH_FPU_SIZE 512                       /* as tos/arch.h */
 extern void arch_fpu_new(void *area);
 extern long k_ssystem(short mode, unsigned long arg1, unsigned long arg2);
@@ -82,8 +84,9 @@ typedef struct pmsg PMSG;
 struct proc procs[NPROC];
 /* Each process's FPU and SSE registers while another one runs. */
 static unsigned char fpstate[NPROC][ARCH_FPU_SIZE] __attribute__((aligned(16)));
-static char kstacks[NPROC - 1][KSTACK] __attribute__((aligned(16)));
-static char tstacks[NPROC][TSTACK] __attribute__((aligned(16)));
+extern void *arch_big(ulong bytes);             /* the kernel's larger memory, not in its image */
+extern void arch_vmaps(const struct vmap *m, int n) __attribute__((weak));     /* arch/pc/mmu.c */
+static char (*kstacks)[KSTACK], (*tstacks)[TSTACK];
 struct proc *curproc;
 static struct proc *gd_owner;                   /* holds GEMDOS */
 static int nextpid = 1, slice;
@@ -124,8 +127,14 @@ static void sched(void)
 	gd_kbase = p->kstack;
 	gd_ktop = p->kstack + KSTACK;
 	arch_kstack(p->tstack + TSTACK);
+	if (arch_fsbase)
+		arch_fsbase(p->fsbase);
+	if (arch_vmaps && (me->nvmap || p->nvmap))
+		arch_vmaps(p->vmap, p->nvmap);
 	arch_fpu_switch(fpstate[me - procs], fpstate[p - procs]);
 	proc_switch(&me->ksp, p->ksp);
+	if (me->fsbase && arch_fsload)          /* GEMDOS's way out doesn't restore FS */
+		arch_fsload();
 	/* back: proc_switch restored this process's flags */
 }
 
@@ -219,6 +228,8 @@ void proc_wait(void)
 void proc_timer(void)
 {
 	ulong now = ++ticks;
+	for (int i = 0; i < 2 && curproc && curproc->winclock[i] && curproc->state == P_READY; i++)
+		*curproc->winclock[i] = now;
 	for (struct proc *p = procs; p < &procs[NPROC]; p++) {
 		if (p->state == P_SLEEP && p->wake_tick && (long)(now - p->wake_tick) >= 0)
 			wake(p, W_TIME);
@@ -469,6 +480,156 @@ static long pexec(int mode, char *s, char *t, char *v)
 extern void snd_ended(int pid);         /* kernel/sound.c */
 extern void raw_ended(int pid) __attribute__((weak));   /* arch/pc: the DOS runner's */
 extern void v86_ended(int pid) __attribute__((weak));
+void x86_fsbase(ulong base);
+void x86_fsbase(ulong base)             /* X_WINFS */
+{
+	unsigned long s = arch_irq_save();
+	curproc->fsbase = base;
+	if (arch_fsbase)
+		arch_fsbase(base);
+	arch_irq_restore(s);
+}
+extern _Bool arch_vmap_ok(ulong v, ulong n) __attribute__((weak));
+_Bool mp_owns(ulong a, ulong n);         /* memprot.c */
+long x86_vmap(ulong v, ulong p, ulong n);
+long x86_vmap(ulong v, ulong p, ulong n)        /* X_VMAP */
+{
+	struct proc *me = curproc;
+	n = (n + 4095) & ~4095UL;
+	if (!arch_vmaps || !me->user || (v | p) & 4095 || !n || v + n < v || me->nvmap == NVMAP)
+		return -32;
+	for (int i = 0; i < me->nvmap; i++)
+		if (v < me->vmap[i].v + me->vmap[i].n && me->vmap[i].v < v + n)
+			return -40;
+	if (!arch_vmap_ok(v, n))
+		return -40;
+	if (!p) {                               /* the window's own memory: is it in use? */
+		if (v >= 0x800000)
+			return -40;
+		for (struct proc *q = procs; q < &procs[NPROC]; q++)
+			for (int i = 0; q->state != P_FREE && q->state != P_ZOMBIE && i < q->nvmap; i++)
+				if (q->vmap[i].p < v + n && v < q->vmap[i].p + q->vmap[i].n)
+					return -39;
+		p = v;
+	} else if (!mp_owns(p, n))
+		return -40;
+	unsigned long s = arch_irq_save();
+	me->vmap[me->nvmap++] = (struct vmap){ v, p, n };
+	arch_vmaps(me->vmap, me->nvmap);
+	arch_irq_restore(s);
+	if (p == v)
+		__builtin_memset((void *)v, 0, n);
+	return 0;
+}
+_Bool mp_owned(struct proc *p, ulong a, ulong n);
+/* A fault of a Windows program: where it wants to hear of it, if its stack can take the news; 0: nowhere */
+ulong x86_winexc(ulong sp);
+ulong x86_winexc(ulong sp)
+{
+	struct proc *p = curproc;
+	return p && p->user && p->winexc && mp_owned(p, sp - 256, 256) ? p->winexc : 0;
+}
+/* The timer has interrupted a Windows program with several threads: every 10 ms it hears of it */
+ulong x86_winslice(ulong sp);
+ulong x86_winslice(ulong sp)
+{
+	ulong t = curproc ? curproc->winslice : 0;
+	return t && !(ticks & 1) && t - sp > 8192 ? t : 0;      /* not while it hears of the one before */
+}
+long x86_winproc(ulong op, ulong pid, ulong its, ulong here, ulong n);
+long x86_winproc(ulong op, ulong pid, ulong its, ulong here, ulong n)   /* X_WINPROC */
+{
+	struct proc *q = curproc, *me = curproc;
+	if (op == 2) {
+		me->winctx = its;
+		return 0;
+	}
+	if (op == 6) {
+		me->winslice = here && mp_owns(here - 8192, 8192) ? here : 0;
+		return 0;
+	}
+	if (op == 5) {                          /* a word of its own where the clock is to be */
+		if (!mp_owns(its, 4) || its & 3)
+			return -40;
+		me->winclock[me->winclock[0] != 0] = (volatile ulong *)its;
+		return 0;
+	}
+	if (op == 4) {
+		me->winexc = its;
+		return 0;
+	}
+	for (q = procs; q < &procs[NPROC]; q++)
+		if (q->state != P_FREE && q->state != P_ZOMBIE && q->pid == (int)pid && (q == me || q->ppid == me->pid))
+			break;
+	if (q == &procs[NPROC])
+		return -20;
+	if (op == 3)
+		return (long)q->winctx;
+	if (op > 1 || its + n < its)
+		return -32;
+	int there = mp_owned(q, its, n);
+	for (int i = 0; i < q->nvmap; i++)
+		there |= its >= q->vmap[i].v && n <= q->vmap[i].n && its - q->vmap[i].v <= q->vmap[i].n - n;
+	if (!there)
+		return -40;
+	while (n) {                             /* its addresses hold while its map is in */
+		char part[256];
+		ulong k = n < sizeof part ? n : sizeof part;
+		if (op)
+			__builtin_memcpy(part, (const void *)here, k);
+		unsigned long s = arch_irq_save();
+		if (arch_vmaps)
+			arch_vmaps(q->vmap, q->nvmap);
+		if (op)
+			__builtin_memcpy((void *)its, part, k);
+		else
+			__builtin_memcpy(part, (const void *)its, k);
+		if (arch_vmaps)
+			arch_vmaps(me->vmap, me->nvmap);
+		arch_irq_restore(s);
+		if (!op)
+			__builtin_memcpy((void *)here, part, k);
+		its += k, here += k, n -= k;
+	}
+	return 0;
+}
+
+/* Named memory of Windows programs (X_WINSHARE) */
+long x86_share(ulong op, const char *name, ulong a, ulong n);
+long x86_share(ulong op, const char *name, ulong a, ulong n)
+{
+	static struct { char name[64]; ulong a, n; int pid; } sh[32];
+	int spare = -1;
+	for (int i = 0; i < 32; i++) {
+		int alive = 0, k = 0;
+		for (struct proc *q = procs; q < &procs[NPROC]; q++)
+			alive |= q->state != P_FREE && q->state != P_ZOMBIE && q->pid == sh[i].pid;
+		if (!sh[i].name[0] || !alive) {
+			sh[i].name[0] = 0;
+			spare = i;
+			continue;
+		}
+		while (k < 63 && sh[i].name[k] && sh[i].name[k] == name[k])
+			k++;
+		if (sh[i].name[k] != name[k])
+			continue;
+		if (op)
+			return -36;
+		((ulong *)a)[0] = sh[i].a;
+		((ulong *)a)[1] = sh[i].n;
+		return 0;
+	}
+	if (!op)
+		return -33;
+	if (spare < 0 || !name[0] || !mp_owns(a, n))
+		return -39;
+	for (int k = 0; k < 63 && (sh[spare].name[k] = name[k]) != 0; k++)
+		;
+	sh[spare].a = a;
+	sh[spare].n = n;
+	sh[spare].pid = curproc->pid;
+	return 0;
+}
 int x86_curpid(void);
 int x86_curpid(void) { return curproc ? curproc->pid : 0; }
 int x86_parent(void);
@@ -1216,6 +1377,8 @@ void proc_init(void)
 	p->state = P_READY;
 	p->kdepth = 1;                          /* kernel code is never preempted */
 	p->kstack = gd_stack;
+	kstacks = arch_big(sizeof *kstacks * (NPROC - 1));
+	tstacks = arch_big(sizeof *tstacks * NPROC);
 	p->tstack = tstacks[0];
 	arch_kstack(p->tstack + TSTACK);
 	gd_kbase = gd_stack;

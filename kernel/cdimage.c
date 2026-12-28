@@ -261,7 +261,7 @@ static LONG i_sound(struct cdrom *c, ULONG b, ULONG n, void *buf)
 	return E_OK;
 }
 
-static struct cdrom image = { i_open, i_read, i_changed, i_toc, i_sound };
+static struct cdrom image = { i_open, i_read, i_changed, i_toc, i_sound, NULL };
 static bool in;
 
 /* ---- .CUE files ------------------------------------------------------------------------- */
@@ -458,6 +458,10 @@ LONG cdaudio_xbios(LONG op, ULONG a, ULONG b, ULONG c)
 		if (!b || b > 16 || (c & 1) || c < sv.membot || c > sv.phystop - b * 2352)
 			return -32;
 		return cd->sound(cd, a, b, (void *)(uintptr_t)c);
+	case 2:
+		if ((a & 3) || a < sv.membot || a > sv.phystop - sizeof(struct cdpacket) || !cd->packet)
+			return -32;
+		return cd->packet(cd, (struct cdpacket *)(uintptr_t)a);
 	}
 	return -32;
 }

@@ -231,7 +231,7 @@ static struct {
 	ULONG cur, stop;                /* this pass */
 	UWORD mode, tracks, mon, clock, prescale, oldrate, intr;
 	bool bigend, on, repeat;
-	ULONG passes, frac;
+	ULONG passes, frac, hz;
 	WORD l0, r0, l1, r1;            /* the frames on either side of now */
 } dma = { .oldrate = 1 };
 static UWORD atten[2], gain[2], adder = 3, adcin = 3, dacsrc;
@@ -270,6 +270,8 @@ LONG vol_xbios(LONG op, LONG which, LONG v)
 static ULONG dma_rate(void)
 {
 	static const UWORD old[4] = { 6258, 12517, 25033, 50066 };
+	if (dma.hz)
+		return dma.hz;
 	return dma.prescale ? 98340u / (dma.prescale + 1u) : old[dma.oldrate & 3];
 }
 
@@ -538,7 +540,10 @@ bool snd_xbios(const LONG *a, LONG *r)
 			break;
 		if (a[2] & 8)
 			dacsrc = (UWORD)w1;
-		dma.clock = (UWORD)a[3];
+		dma.hz = a[3] & 0x100 ? (ULONG)a[4] : 0;        /* ours: any rate, said in Hz */
+		if (dma.hz && (dma.hz < 4000 || dma.hz > 96000))
+			dma.hz = 0;
+		dma.clock = (UWORD)a[3] & 0xFF;
 		dma.prescale = (UWORD)a[4] & 15;
 		break;
 	case 140:                               /* Sndstatus(reset) */
@@ -581,6 +586,7 @@ void snd_ended(int pid)
 	if (dma_pid == pid) {
 		dma.on = false;
 		dma_pid = -1;
+		dma.hz = 0;
 	}
 	if (locked && lock_pid == pid)
 		locked = false;

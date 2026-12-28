@@ -6,7 +6,7 @@
 #   drag       that screen pulled down shows the first one above it
 #   modes      Set Video opens an 800x600 screen, the display follows, and back
 #   menus      sliding from menu to menu leaves nothing of the earlier ones behind
-#   fsel       the file selector gives names back as Atari's does: kept, typed, clicked;
+#   fsel       the file selector gives names back as Atari's does: kept, typed, clicked; long ones to those who know them;
 #              a GDOS of a gdos= line is there; "either button" gives one event a click
 #   submenus   menu_attach: two levels deep, and what appl_getinfo and objc_sysvar say
 #   toolbar    a window with a toolbar: clicked, moved, iconified; a file dropped on it from
@@ -53,7 +53,7 @@ ACC=$out/c WAIT=9 timeout 100 tests/gem68.py xgem-c $out/none NONE.PRG move:560,
 mkdir -p $out/d/XGEM $out/fsel
 cp "$XGEM"/dist/PC/XGEM/* $out/d/XGEM/
 i386-tos-gcc -O2 -o $out/fsel/FSEL.PRG tests/xgem/fsel.c -lgem > /dev/null || exit 1
-for f in ALPHA.TXT LONGNAME.C NOEXT; do echo x > $out/fsel/$f; done
+for f in ALPHA.TXT LONGNAME.C NOEXT "A letter to grandmother.doc"; do echo x > "$out/fsel/$f"; done
 printf 'shell=C:\\XGEM\\XDESK.APP\r\nworkspace=8192,0,0,Main,tos4\r\nrun=1,C:\\APP\\FSEL.PRG\r\n' > $out/d/XGEM/XGEM.CNF
 if [ -f build/xgdos/i386/XGDOS.PRG ]; then
 	mkdir -p $out/d/GDOS; cp build/xgdos/i386/XGDOS.PRG $out/d/GDOS/
@@ -61,7 +61,7 @@ if [ -f build/xgdos/i386/XGDOS.PRG ]; then
 	gdos=there
 else gdos=none; fi
 ACC=$out/d WAIT=12 timeout 100 tests/gem68.py xgem-d $out/fsel NONE.PRG move:560,440 wait:1 key:ret wait:2 type:ab.txt \
-	wait:1 key:ret wait:2 move:250,230 click wait:2 shot:0 key:ret wait:1 click wait:1 click wait:6 >/dev/null 2>&1 &
+	wait:1 key:ret wait:2 move:250,199 click wait:2 shot:0 key:ret wait:2 move:250,151 click wait:1 key:ret wait:2 click wait:1 shot:1 key:ret wait:1 click wait:1 click wait:6 >/dev/null 2>&1 &
 for t in e:SUBM f:TOOL; do
 	d=${t%%:*} p=${t#*:}
 	mkdir -p $out/$d/XGEM $out/$p
@@ -180,7 +180,7 @@ for t in desktop drag modes menus; do
 	grep -q "^$t" $out/look.txt; result $t $? "see build/test-m68k/gem/xgem-[ac]-*.png"
 done
 got=$(mtype -i build/test-m68k/gem/xgem-d.img@@1048576 ::FSEL.TXT 2>/dev/null | tr -d '\r' | tr '\n' ' ')
-[ "$got" = "as it was [UNTITLED.DOC] 1 typed [AB.TXT] 1 clicked [LONGNAME.C] 1 vq_gdos $gdos clicks 2 " ]; result fsel $? "$got"
+[ "$got" = "as it was [UNTITLED.DOC] 1 typed [AB.TXT] 1 clicked [LONGNAME.C] 1 short [ALETTE~1.DOC] 1 long [A letter to grandmother.doc] 1 vq_gdos $gdos clicks 2 " ]; result fsel $? "$got"
 log() { mtype -i build/test-m68k/gem/$1.img@@1048576 ::$2.LOG 2>/dev/null | tr -d '\r'; }
 log xgem-e SUBM > $out/subm.txt
 [ "$(grep -c ^PASS $out/subm.txt)" = 10 ] && ! grep -q ^FAIL $out/subm.txt &&

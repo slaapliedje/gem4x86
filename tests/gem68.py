@@ -97,7 +97,7 @@ qemu = subprocess.Popen([
     "gem tee %s fb=%sx%s" % (os.environ.get("BOOT", ""), os.environ.get("RES", "640x480"), os.environ.get("DEPTH", "8")),
     *(["-M", os.environ["MACHINE"]] if os.environ.get("MACHINE") else []),
     *(["-nodefaults", "-vga", "std"] if os.environ.get("CD") == "no drive" else []),
-    "-m", "64", "-rtc", "base=localtime", "-drive", f"file={img},format=raw,if=ide,index=0",
+    "-m", os.environ.get("MEM", "64"), "-rtc", "base=localtime", "-drive", f"file={img},format=raw,if=ide,index=0",
     *(["-drive", "file=" + os.environ["FLOPPY"] + ",format=raw,if=floppy,index=0"] if os.environ.get("FLOPPY") else []),
     *(["-drive", "file=" + (os.environ["CD"] if os.environ["CD"] != "none" else "") + ",if=ide,index=2,media=cdrom,id=cd"] if os.environ.get("CD", "no drive") != "no drive" else []),
     *(["-drive", "file=" + os.environ["DISK2"] + ",format=raw,if=ide,index=1"] if os.environ.get("DISK2") else []),
@@ -171,6 +171,7 @@ try:
                 tx, ty = x0 + (x - x0) * i // n, y0 + (y - y0) * i // n
                 mon("mouse_move %d %d" % (tx - pos[0], ty - pos[1]), gap=0.04); pos[:] = [tx, ty]
             mon("mouse_button 0"); time.sleep(0.5)
+        elif op == "wheel": mon(*["mouse_move 0 0 %d" % (1 if int(arg) > 0 else -1)] * abs(int(arg)), gap=0.1); time.sleep(0.3)
         elif op == "rclick": mon("mouse_button 2", "mouse_button 0", gap=0.1); time.sleep(0.8)
         elif op == "drag":
             mon("mouse_button 1", gap=0.4); move(*map(int, arg.split(","))); mon("mouse_button 0"); time.sleep(0.5)

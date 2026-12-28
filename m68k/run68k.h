@@ -60,7 +60,7 @@ static inline u32 defstub(u32 v) { return v < 64 ? v : v < 80 ? 24 : 15; }
 
 extern u8 low[LOWTOP];
 #define LOW_RUN     0x7F0       /* os_run and os_kbshift point here */
-#define LOW_KBSHIFT 0x7F4
+#define LOW_KBSHIFT 0xE1B
 
 extern u32 cur_bp;              /* the running program's basepage */
 extern volatile u32 sig_pending;

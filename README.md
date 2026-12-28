@@ -1,7 +1,7 @@
 # gem4x86
 
 GEM as the operating system of a PC. It starts straight on the hardware, with no DOS, Windows or Linux underneath, and runs
-its own programs, many Atari ST programs and many DOS programs side by side. Its smallest PC is a 386.
+its own programs, many Atari ST and DOS programs, and the first Windows programs side by side. Its smallest PC is a 386.
 
 ![A web browser on the GEM desktop of a real AMD K6](docs/pictures/k6-manx.png)
 
@@ -11,7 +11,7 @@ It is young: expect faults, and do not try it on a disk whose contents you need.
 
 ## What it does
 
-- **Its own kernel,** with memory protection, multitasking, FAT16 and FAT32, CDs, and TCP/IP
+- **Its own kernel,** with memory protection, multitasking, FAT16 and FAT32 with long file names, CDs, and TCP/IP
 - **Drivers** for IDE and SATA disks, floppies, USB keyboards, mice and sticks, VESA graphics, a few 3dfx cards, sound cards from
   the Sound Blaster to Intel HDA, and common Ethernet cards ([list](docs/hardware.md))
 - **The GEM desktop** in 16 or 32 bits of colour, with several screens that can be dragged down as on an Amiga
@@ -22,12 +22,15 @@ It is young: expect faults, and do not try it on a disk whose contents you need.
 | Written for gem4x86 | Compiled with the [SDK](https://github.com/slaapliedje/tosx86-sdk) |
 | Many for the Atari ST | Their 68000 code is emulated, their system calls are answered by the PC's own code |
 | Many for DOS | Straight on the processor. Doom runs, with sound |
+| The first ones for Windows 9x | Straight on the processor, with our own Windows functions. Unreal Tournament runs on a Voodoo 3 ([what else that needs](docs/programs.md#windows)) |
+
+What we have tried, and what does not run: [docs/programs.md](docs/programs.md).
 
 ## Trying it
 
 **The quick way:** the disk image from the [releases](https://github.com/slaapliedje/gem4x86/releases). In QEMU:
 
-    qemu-system-i386 -m 64 -rtc base=localtime -drive file=gem4x86-0.1.img,format=raw,if=ide \
+    qemu-system-i386 -m 64 -rtc base=localtime -drive file=gem4x86-0.2.img,format=raw,if=ide \
         -device intel-hda -device hda-output -netdev user,id=n -device rtl8139,netdev=n
 
 On a real PC: [docs/install.md](docs/install.md).

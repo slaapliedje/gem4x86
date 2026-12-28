@@ -281,6 +281,15 @@ static WORD form_button_core(WORD ws, WORD vh, OBJECT *tree, WORD obj, WORD clic
     return 1;
 }
 
+#ifdef XGEM_PC
+/* an exit button under the mouse: 1 if it was let go inside */
+int form_press(WORD ws, WORD vh, OBJECT *tree, WORD obj)
+{
+    WORD next;
+    return !form_button_core(ws, vh, tree, obj, 1, &next);
+}
+#endif
+
 static WORD form_keybd_core(WORD vh, OBJECT *tree, WORD obj, WORD kc, WORD *next, WORD *kout)
 {
     WORD scan = (kc >> 8) & 0xFF;

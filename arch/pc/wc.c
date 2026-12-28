@@ -9,6 +9,7 @@
  * Boot word "nowc" leaves it off. */
 #include <tos/types.h>
 #include <tos/arch.h>
+#include <tos/bios.h>
 #include <tos/fb.h>
 #include <tos/kprintf.h>
 #include <tos/panic.h>
@@ -72,6 +73,48 @@ static bool by_uwccr(ULONG a, ULONG len)
 	wbinvd();
 	wrmsr(MSR_K6_UWCCR, (base & 0xFFFE0000u) | (~(size - 1) >> 15 & 0x1FFFC) | 2, hi);
 	return true;
+}
+
+/* The AMD K6's own switches: what the BIOS made of them, for the log, and write allocation (a write that misses the cache
+ * brings its line in) for all of the RAM, if the BIOS left it off. Boot word "nok6": hands off. */
+void k6_switches(ULONG ram);
+void k6_switches(ULONG ram)
+{
+	ULONG id[4], one[4], ef, wh, uw, ps, h;
+	pc_cpuid(0, 0, id);
+	if (!id[0] || id[1] != 0x68747541)      /* "Auth"enticAMD */
+		return;
+	pc_cpuid(1, 0, one);
+	ULONG model = one[0] >> 4 & 15, step = one[0] & 15;
+	if ((one[0] >> 8 & 15) != 5 || model < 8 || (model == 8 && step < 8))
+		return;
+	rdmsr(0xC0000080u, &ef, &h);
+	rdmsr(0xC0000082u, &wh, &h);
+	rdmsr(MSR_K6_UWCCR, &uw, &h);
+	ps = 0;
+	if (model == 13 || model == 9)
+		rdmsr(0xC0000087u, &ps, &h);
+	ULONG t0 = sv.hz_200;                   /* and how fast it runs */
+	while (sv.hz_200 == t0)
+		;
+	ULONG a, b, d;
+	__asm__ volatile("rdtsc" : "=a"(a), "=d"(d));
+	for (t0 = sv.hz_200; sv.hz_200 - t0 < 20;)
+		;
+	__asm__ volatile("rdtsc" : "=a"(b), "=d"(d));
+	kprintf("k6: %lu MHz, EFER %08lx, WHCR %08lx, UWCCR %08lx, PSOR %08lx\n", (b - a) / 100000, ef, wh, uw, ps);
+	if (cmdline_has("nok6"))
+		return;
+	ULONG s;
+	/* (EFER's bit 3, writes that don't wait in line, was tried on a K6-III+ with Unreal Tournament: 19.2 pictures a second
+	 * before, 19.4 after. It isn't worth the weaker order.) */
+	if (wh & 0xFFFF0000u)
+		return;
+	s = arch_irq_save();
+	wbinvd();
+	wrmsr(0xC0000082u, (ram >> 22) << 22 | 1u << 16, 0);
+	arch_irq_restore(s);
+	kprintf("k6: write allocation for %lu MB\n", ram >> 20);
 }
 
 void fb_combine(void);

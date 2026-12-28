@@ -88,4 +88,19 @@ enum {
  * 7 the caller sees keys only when 6 says so */
 #define X_SCRLEND 0x560A
 
+/* (base): the running program's FS segment, for the Windows runner (win/): 4 GB from base on. The selector to load */
+/* (v, p, bytes): the running program sees the memory at p, its own, at the address v too, until it ends; whole pages.
+ * v is above the RAM, or in the window from 4 MB on (there p may be 0: the window's own memory, for one program at a time). 0, or an error. */
+#define X_VMAP    0x5614
+#define VWIN      0x400000u             /* the window: TOS has nothing there, if there is RAM enough (sv.vwin_end) */
+#define VWIN_END  0x800000u
+/* (0, name, ULONG[2]): the named memory's address and size, 0 if there is none; (1, name, address, size): this memory, the
+ * running program's and open to all, has a name until the program ends */
+#define X_WINSHARE 0x5615
+/* Another Windows program's memory: (0 read | 1 write, pid, its address, here, bytes), for its parent and itself; (2, 0, address):
+ * the running program tells where it keeps what a debugger asks of it; (3, pid): that address, 0 if it hasn't yet;
+ * (4, 0, address): its own faults come there, with struct regs' values from vec on below the stack (arch/pc/cpu.c) */
+#define X_WINPROC 0x5616
+#define X_WINFS   0x5613
+
 #endif

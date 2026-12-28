@@ -15,6 +15,8 @@
 static UWORD io, ctl;
 static UBYTE sel;                       /* 0xA0 or 0xB0 */
 static UBYTE key, asc;                  /* of the last command that failed */
+static UBYTE sensed[18];                /* all it said about that */
+static ULONG size, from, have;            /* the disc's blocks; those read ahead */
 static bool other, none;                /* another disc since cd_changed was asked; no disc */
 static int dead;                        /* commands it never finished: after two it is left alone */
 static ULONG used;                      /* hz_200 of the last good command */
@@ -74,8 +76,8 @@ static LONG packet(const UBYTE *c, void *buf, ULONG max, ULONG ticks)
 			return late("no data", c[0]);
 		if (take > n)
 			take = n;
-		for (ULONG i = 0; i < take / 2; i++)
-			*p++ = inw(io);
+		ULONG w = take / 2;
+		__asm__ volatile("rep insw" : "+D"(p), "+c"(w) : "d"(io) : "memory");
 		for (ULONG i = take / 2; i < (n + 1) / 2; i++)
 			(void)inw(io);
 		got += take;
@@ -96,6 +98,7 @@ static LONG command(const UBYTE *c, void *buf, ULONG max, ULONG ticks)
 		static const UBYTE sense[12] = { 0x03, 0, 0, 0, 18 };
 		UBYTE s[18] = { 0 };
 		if (packet(sense, s, sizeof s, 600) >= 14) {
+			memcpy(sensed, s, sizeof sensed);
 			key = s[2] & 15;
 			asc = s[12];
 		}
@@ -136,15 +139,15 @@ static LONG cd_open(struct cdrom *c, ULONG *session, ULONG *blocks)
 	*session = *blocks = 0;
 	if (command(capacity, b, 8, 2000) == 8)
 		*blocks = msb32(b) + 1;
+	size = *blocks, have = 0;
 	if (command(toc, b, 12, 2000) == 12 && b[2] != b[3] && !(b[8] & 0x80))
 		*session = msb32(b + 8);                 /* the first track of the last one */
 	return E_OK;
 }
 
-static LONG cd_read(struct cdrom *c, ULONG at, ULONG n, void *buf)
+static LONG blocks_in(ULONG at, ULONG n, void *buf)
 {
 	LONG r = EREADF;
-	(void)c;
 	for (int i = 0; i < 4; i++) {
 		const UBYTE p[12] = { 0x28, 0, (UBYTE)(at >> 24), (UBYTE)(at >> 16), (UBYTE)(at >> 8), (UBYTE)at, 0, (UBYTE)(n >> 8), (UBYTE)n };
 		if (command(p, buf, n * 2048, 4000) == (LONG)(n * 2048))
@@ -156,6 +159,36 @@ static LONG cd_read(struct cdrom *c, ULONG at, ULONG n, void *buf)
 		r = EREADF;
 	}
 	return r;
+}
+
+/* Read on ahead: a program that copies a file asks for 4 KB at a time, and each command to the drive costs a while. */
+#define AHEAD 32
+static LONG cd_read(struct cdrom *c, ULONG at, ULONG n, void *buf)
+{
+	static UBYTE ahead[AHEAD * 2048] __attribute__((aligned(4)));
+	static ULONG next;                      /* where the last read ended */
+	(void)c;
+	if (other)
+		have = 0;
+	while (n && have && at >= from && at < from + have) {
+		memcpy(buf, ahead + (at - from) * 2048, 2048);
+		buf = (UBYTE *)buf + 2048;
+		at++, n--;
+		next = at;
+	}
+	if (!n)
+		return E_OK;
+	if (at == next && n < AHEAD && at + AHEAD <= size) {
+		have = 0;
+		if (blocks_in(at, AHEAD, ahead) == E_OK) {
+			from = at, have = AHEAD;
+			memcpy(buf, ahead, n * 2048);
+			next = at + n;
+			return E_OK;
+		}
+	}
+	next = at + n;
+	return blocks_in(at, n, buf);
 }
 
 static bool cd_changed(struct cdrom *c)
@@ -200,7 +233,40 @@ static LONG cd_sound(struct cdrom *c, ULONG at, ULONG n, void *buf)
 	return EREADF;
 }
 
-static struct cdrom drive = { cd_open, cd_read, cd_changed, cd_toc, cd_sound };
+/* A Windows program's own command. What reads and asks goes to the drive, nothing that writes, formats or updates it. */
+static bool may(UBYTE c)
+{
+	static const UBYTE fine[] = { 0x00, 0x03, 0x12, 0x1A, 0x1B, 0x1E, 0x25, 0x28, 0x2B, 0x42, 0x43, 0x44, 0x46, 0x4A, 0x51, 0x52, 0x5A, 0xA8, 0xAC, 0xB9, 0xBB, 0xBD, 0xBE };
+	for (unsigned i = 0; i < sizeof fine; i++)
+		if (fine[i] == c)
+			return true;
+	return false;
+}
+static LONG cd_packet(struct cdrom *c, struct cdpacket *p)
+{
+	(void)c;
+	p->got = 0;
+	memset(p->sense, 0, sizeof p->sense);
+	if (!may(p->c[0]) || (p->c[0] == 0x1B && (p->c[4] & 2))) {        /* nor open the tray */
+		p->status = 2;
+		p->sense[0] = 0x70, p->sense[2] = 5, p->sense[7] = 10, p->sense[12] = 0x20;     /* no such command */
+		return E_OK;
+	}
+	memset(sensed, 0, sizeof sensed);
+	LONG r = command(p->c, p->data, p->max, 6000);
+	p->status = r < 0 ? 2 : 0;
+	p->got = r < 0 ? 0 : (ULONG)r;
+	if (r < 0) {
+		if (!key)
+			return EDRVNR;                  /* it didn't answer at all */
+		memcpy(p->sense, sensed, sizeof sensed);
+		if (key != 6)
+			dead = 0;
+	}
+	return E_OK;
+}
+
+static struct cdrom drive = { cd_open, cd_read, cd_changed, cd_toc, cd_sound, cd_packet };
 
 /* Is there one at this place? ata.c asks where no disk answered. */
 bool atapi_probe(UWORD i, UWORD k, int slave)

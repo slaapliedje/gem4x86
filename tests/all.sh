@@ -19,6 +19,7 @@ tests/cd.sh i386
 tests/cdimage.sh i386
 tests/net.sh i386
 tests/dos.sh
+tests/win.sh
 python3 tests/usb.py
 python3 tests/sermouse.py
 python3 tests/stick.py

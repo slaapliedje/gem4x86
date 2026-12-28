@@ -761,7 +761,7 @@ static int lookup(const char *file, const char *name)
 	b[n > 0 ? n : 0] = 0;
 	for (char *l = strtok(b, "\r\n"); l; l = strtok(NULL, "\r\n")) {
 		char pn[32], r[16];
-		if (sscanf(l, "%31s %15s", pn, r) != 2 || strcasecmp(pn, name))
+		if (sscanf(l, "%31s %15s", pn, r) != 2 || (strcmp(pn, "*") && strcasecmp(pn, name)))          /* "*": all in this folder */
 			continue;
 		rez = !strcasecmp(r, "low") ? 0 : !strcasecmp(r, "medium") ? 1 : !strcasecmp(r, "high") ? 2 : !strcmp(r, "256") ? 3 : -1;
 	}

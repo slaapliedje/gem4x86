@@ -1,14 +1,17 @@
-/* FSEL.PRG for tests/xgem.sh: three file selectors (OK at once, a name typed, one
- * clicked), then a click asked for as "either button". What comes back goes to
+/* FSEL.PRG for tests/xgem.sh: five file selectors (OK at once, a name typed, one
+ * clicked, a long one clicked by a program that doesn't know them and by one that
+ * does), then a click asked for as "either button". What comes back goes to
  * C:\FSEL.TXT. */
 #include <stdio.h>
 #include <string.h>
 #include <gem.h>
+#include <mintbind.h>
 
 int main(void)
 {
-	char path[128], name[16];
+	char path[256], name[256];
 	short b;
+	Pdomain(0);
 	appl_init();
 	FILE *f = fopen("C:\\FSEL.TXT", "w");
 	setvbuf(f, NULL, _IONBF, 0);
@@ -22,6 +25,13 @@ int main(void)
 	name[0] = 0;
 	fsel_input(path, name, &b);
 	fprintf(f, "clicked [%s] %d\n", name, b);
+	for (int i = 0; i < 2; i++) {
+		Pdomain(i);
+		strcpy(path, "C:\\APP\\*.*");
+		name[0] = 0;
+		fsel_input(path, name, &b);
+		fprintf(f, "%s [%s] %d\n", i ? "long" : "short", name, b);
+	}
 	/* 0x102, 3, 0: not both up. One click must be one event: its release is none. */
 	short msg[8], x, y, k, key, n, ev, got = 0;
 	fprintf(f, "vq_gdos %s\n", vq_vgdos() == -2 ? "none" : "there");
