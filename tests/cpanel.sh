@@ -6,8 +6,8 @@
 set -u
 cd "$(dirname "$0")/.."
 SDK=${TOSX86_SDK:-$PWD/../tosx86-sdk} XGEM=${XGEM:-$PWD/third_party/xgem}
-export GEM4XE MTOOLS_SKIP_CHECK=1 PATH=$SDK/bin:$PATH
-[ -d "$SDK/build" ] && [ -f "$XGEM/dist/PC/XGEM/XGEM.PRG" ] && [ -f "$GEM4XE/src/apps/cpanel.c" ] || { echo "SKIP cpanel: no SDK, XGEM or gem4xe"; exit 0; }
+export MTOOLS_SKIP_CHECK=1 PATH=$SDK/bin:$PATH
+[ -d "$SDK/build" ] && [ -f "$XGEM/dist/PC/XGEM/XGEM.PRG" ] || { echo "SKIP cpanel: no SDK or XGEM"; exit 0; }
 apps/cpanel/build.sh > build/cpanel.txt 2>&1 || { echo "FAIL cpanel builds: build/cpanel.txt"; exit 1; }
 D=build/test-cpanel; rm -rf $D; mkdir -p $D/root/XGEM $D/root/CPX $D/app
 cp "$XGEM"/dist/PC/XGEM/*.{PRG,APP} $D/root/XGEM/; cp build/cpanel/CPANEL.* $D/root/; cp build/cpanel/CPX/SOUND.CPX $D/root/CPX/

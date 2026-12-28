@@ -6,7 +6,7 @@ while read -r t; do
 	n=$(echo "$t" | tr ' /' '__'); timeout "${LIMIT:-2400}" $t > "build/tests/$n.log" 2>&1 < /dev/null; rc=$?
 	echo "$t: $(grep -ac '^PASS' "build/tests/$n.log") passed, $(grep -ac '^FAIL' "build/tests/$n.log") failed$([ $rc = 124 ] && echo ', STOPPED BEFORE ITS END')"
 	grep -a '^FAIL\|^SKIP' "build/tests/$n.log" && bad=1
-	[ $rc = 0 ] || bad=1
+	[ $rc = 0 ] || { bad=1; echo "   (it ended with error $rc: build/tests/$n.log)"; }
 done << 'END'
 tests/m68k.sh i386
 tests/xgem.sh
