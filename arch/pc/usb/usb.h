@@ -1,0 +1,101 @@
+/* USB: keyboards, mice, sticks and hubs. usb.c finds the devices and reads their
+ * reports; a driver for each kind of host controller moves the data. */
+#ifndef PC_USB_H
+#define PC_USB_H
+
+#include <tos/types.h>
+#include "../pci.h"
+
+enum { USB_FULL, USB_LOW, USB_HIGH, USB_SUPER };
+
+struct usbhc;
+
+struct usbdev {
+	struct usbhc *hc;
+	struct usbdev *parent;              /* the hub it is on, NULL: the controller's own port */
+	UBYTE port;                         /* there, from 1 */
+	UBYTE speed, addr;
+	UWORD mps0;                         /* the control pipe's packet size */
+	UBYTE tt_addr, tt_port;             /* the high-speed hub that translates for it */
+	UBYTE root_port, depth;
+	ULONG route;                        /* xHCI: the ports on the way, 4 bits each */
+	void *hcd;                          /* the driver's own */
+};
+
+/* A pipe that brings reports: the driver keeps it going and calls done. */
+struct usbin {
+	struct usbdev *dev;
+	UBYTE ep;                           /* endpoint number, without the direction bit */
+	UWORD mps;
+	UWORD size;                         /* bytes to ask for: mps, or more if reports are longer (UHCI brings mps at a time) */
+	UBYTE interval;                     /* as in the descriptor */
+	UBYTE *buf;                         /* 64 bytes (or size), reachable by the controller */
+	void (*done)(struct usbin *x, int len);
+	void *priv;
+	UBYTE last[8];                      /* the keyboard's report before */
+};
+
+/* One direction of a disk's pipes. The driver keeps its state in here. */
+struct usbbulk {
+	struct usbdev *dev;
+	UBYTE ep;                           /* bit 7: in */
+	UWORD mps;
+	UBYTE toggle;
+	int n;
+	void *hcd;
+};
+#define USB_STALL (-2)
+
+struct usbhc {
+	const char *name;
+	int ports;
+	/* a device on a root port: connected? then reset it. The speed, or -1 */
+	int (*port_reset)(struct usbhc *hc, int port);
+	/* make the control pipe ready. A driver that gives addresses itself sets
+	 * d->addr here; for the others it is 0 until usb.c has set it */
+	int (*open)(struct usbdev *d);
+	/* d->mps0 is known now */
+	int (*mps_changed)(struct usbdev *d);
+	/* a hub with so many ports (xHCI wants to know) */
+	int (*is_hub)(struct usbdev *d, int ports, int think);
+	/* a control transfer; the bytes moved, or negative */
+	int (*control)(struct usbdev *d, const UBYTE setup[8], void *data, int len);
+	int (*input)(struct usbin *x);
+	/* move up to 64 KB and wait: the bytes moved (fewer if a short packet
+	 * ended it), USB_STALL, or -1. Not from an interrupt */
+	int (*bulk_open)(struct usbbulk *p);
+	int (*bulk)(struct usbbulk *p, void *data, int len, ULONG ms);
+	void (*bulk_reset)(struct usbbulk *p);  /* after a stall: the toggle starts again */
+	void (*poll)(struct usbhc *hc);     /* 200 times a second, in the timer interrupt */
+	void *priv;
+};
+
+void usb_init(void);
+void usb_poll(void);
+void usb_add(struct usbhc *hc);         /* drivers: a controller is ready */
+void usb_wait(int ms);
+bool trackpad_known(UWORD vendor, UWORD product);       /* trackpad.c */
+int trackpad_start(struct usbdev *d);
+void trackpad_in(struct usbin *x, int len);
+void trackpad_mouse(struct usbin *x, int len);
+int usb_request(struct usbdev *d, UBYTE type, UBYTE req, UWORD value, UWORD index, void *data, int len);
+void usb_storage(struct usbdev *d, int intf, const UBYTE *ep_in, const UBYTE *ep_out);
+void usb_disks(void);                   /* storage.c: registers what was found */
+
+struct usbhc *uhci_probe(const struct pcidev *d);
+struct usbhc *ohci_probe(const struct pcidev *d);
+struct usbhc *ehci_probe(const struct pcidev *d);
+struct usbhc *xhci_probe(const struct pcidev *d);
+
+/* Zeroed pages the controllers share with us, from the memory below 640 KB. */
+void *dma_alloc(ULONG bytes);
+
+/* A key as a PC keyboard's set 1 has it (arch/pc/pc.c); e0: the extended ones. */
+void pc_key(UBYTE code, bool e0, bool released);
+
+static inline ULONG mmio_r(volatile UBYTE *b, ULONG r) { return *(volatile ULONG *)(volatile void *)(b + r); }
+static inline void mmio_w(volatile UBYTE *b, ULONG r, ULONG v) { *(volatile ULONG *)(volatile void *)(b + r) = v; }
+static inline ULONG bus(const volatile void *p) { return (ULONG)(uintptr_t)p; }
+#define barrier() __asm__ volatile("" : : : "memory")
+
+#endif

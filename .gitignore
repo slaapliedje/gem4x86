@@ -1,0 +1,5 @@
+build/
+__pycache__/
+*.key
+third_party/xgem/build*/
+third_party/xgem/dist/

@@ -1,0 +1,339 @@
+/*
+ * The DOS runner: runs an unmodified DOS program (.EXE, .COM) on the i386
+ * kernel. A native ring-3 program; the kernel carries it (kernel/dosblob.S)
+ * and Pexec starts it in place of any file that begins with "MZ", or is
+ * called .COM, with the file's path in its basepage at 0x60.
+ *
+ * The program runs on the processor itself, in virtual 8086 mode, in a
+ * megabyte of ours (tos/vm86.h, arch/pc/v86.c). Its interrupt vectors lead to
+ * a ROM of hlt instructions; each brings us here, and we are the PC's BIOS
+ * (pcbios.c) and DOS (dos.c), on top of TOS. The program's own hooks and
+ * chains work as on a PC.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdarg.h>
+#include <setjmp.h>
+#include <string.h>
+#include <osbind.h>
+#include <mintbind.h>
+#include <mint/basepage.h>
+#include <mint/ssystem.h>
+#include "rundos.h"
+
+long _stksize = 64 * 1024L;
+
+struct vm86 cpu __attribute__((aligned(16)));
+u8 *mem;
+u32 bios10;
+int in_bios;
+static int bios_back;
+static u32 irqs;                        /* raised, not taken yet */
+
+u32 hz200(void) { return (u32)Ssystem(S_GETLVAL, 0x4BA, 0); }
+
+/* Let others run. The timer has gone on meanwhile, in the kernel: the main
+ * loop looks before the program continues. */
+static int napped;
+void nap(void)
+{
+	(void)Fselect(5, 0L, 0L, 0L);
+	napped = 1;
+}
+
+void quit(int code)
+{
+	dos_quit();
+	snd_close();
+	screen_wait();
+	screen_close();
+	(void)__x86_trap14((long)X_VMINPUT, 0L);
+	(void)Pterm(code);
+	for (;;)
+		;
+}
+
+void trouble(const char *fmt, ...)
+{
+	char s[160];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(s, sizeof s, fmt, ap);
+	va_end(ap);
+	screen_trouble(s);
+	screen_close();
+	(void)Cconws("\r\nDOS program: ");
+	(void)Cconws(s);
+	(void)Cconws("\r\n");
+}
+
+void irq_raise(int n) { irqs |= 1u << n; }
+
+void rpush(u32 v)
+{
+	SET16(cpu.esp, SP - 2);
+	M16(LIN(cpu.ss, SP)) = (u16)v;
+}
+
+static void take_irq(void)
+{
+	int n = bios_irq(irqs);
+	irqs &= ~(1u << n);
+	bios_irq_taken(n);
+	if (dpmi_irq(n))
+		return;
+	rpush((cpu.eflags & 0xFFFF) | 2);
+	rpush(cpu.cs);
+	rpush(cpu.eip);
+	cpu.eflags &= ~FL_I;
+	cpu.eip = M16((u32)(8 + n) * 4);
+	cpu.cs = M16((u32)(8 + n) * 4 + 2);
+}
+
+/* An instruction the kernel left to us, at cs:ip. */
+static void instruction(void)
+{
+	u32 ip = cpu.eip, size = 2, rep = 0;
+	int seg = -1, addr32 = 0;
+	u8 op;
+	for (;;) {
+		op = *PTR(cpu.cs, ip++);
+		if (op == 0x66) size = 4;
+		else if (op == 0x67) addr32 = 1;
+		else if (op == 0xF3 || op == 0xF2) rep = 1;
+		else if (op == 0x26) seg = (int)cpu.es;
+		else if (op == 0x2E) seg = (int)cpu.cs;
+		else if (op == 0x36) seg = (int)cpu.ss;
+		else if (op == 0x3E) seg = (int)cpu.ds;
+		else if (op == 0x64) seg = (int)cpu.fs;
+		else if (op == 0x65) seg = (int)cpu.gs;
+		else if (op != 0xF0) break;
+	}
+	if (op == 0xF4) {
+		if ((cpu.cs & 0xFFFF) == ROM && cpu.eip == STUBS + 4 * 0xF2) {
+			bios_back = 1;
+			return;
+		}
+		if ((cpu.cs & 0xFFFF) == ROM && dpmi_real_hlt())
+			return;
+		if ((cpu.cs & 0xFFFF) == ROM && cpu.eip >= STUBS && cpu.eip < STUBS + 1024) {
+			int n = (int)(cpu.eip - STUBS) / 4;
+#ifdef TRACE
+			{
+				static int c;
+				static u32 t0;
+				if ((n != 8 && n != 0x1C && n != 9 && n != 0x16 && (n != 0x21 || AH < 0x3D || AH > 0x42) && c < 4000) || hz200() - t0 > 400) {
+					c++;
+					t0 = hz200();
+					fprintf(stderr, "[%02x ax%04x bx%04x cx%04x dx%04x ds%04x es%04x from %04x:%04x]\n", n, AX, BX, CX, DX,
+					        cpu.ds, cpu.es, M16(LIN(cpu.ss, SP + 2)), M16(LIN(cpu.ss, SP)));
+				}
+			}
+#endif
+			int r = bios_service(n);
+			if (r < 0)
+				r = dos_service(n);
+			if (r == DONE)
+				cpu.eip = ip & 0xFFFF;
+			else if (r == AGAIN) {
+				cpu.eflags |= FL_I;     /* it waits for the keyboard */
+				if (!irqs)
+					nap();
+				bios_tick();
+			}
+			return;
+		}
+		if (!(cpu.eflags & FL_I)) {
+			trouble("stopped for good (hlt) at %04x:%04x", cpu.cs, cpu.eip);
+			quit(255);
+		}
+		if (!irqs)
+			nap();
+		bios_tick();
+		cpu.eip = ip & 0xFFFF;
+		return;
+	}
+	/* the card's BIOS talks to its card, on whatever ports that has */
+	int card = hw && (cpu.cs & 0xFFFF) >= 0xC000 && (cpu.cs & 0xFFFF) < 0xE000;
+	if (!(op & 1) && op != 0x6C && op != 0x6E)
+		size = 1;
+	if (op == 0x6C || op == 0x6E)
+		size = 1;
+	switch (op) {
+	case 0xE4: case 0xE5: case 0xEC: case 0xED: {
+		u32 p = op < 0xE8 ? *PTR(cpu.cs, ip++) : DX;
+		u32 v = card ? (u32)__x86_trap14((long)X_VMPORT, (long)(p | size << 16), 0L) : port_in(p, (int)size);
+		if (size == 1) SETAL(v);
+		else if (size == 2) SETAX(v);
+		else cpu.eax = v;
+		break;
+	}
+	case 0xE6: case 0xE7: case 0xEE: case 0xEF: {
+		u32 p = op < 0xE8 ? *PTR(cpu.cs, ip++) : DX, v = size == 1 ? AL : size == 2 ? AX : cpu.eax;
+		if (card)
+			(void)__x86_trap14((long)X_VMPORT, (long)(p | size << 16 | 1u << 24), (long)v);
+		else
+			port_out(p, v, (int)size);
+		break;
+	}
+	case 0x6C: case 0x6D: case 0x6E: case 0x6F: {
+		u32 n = rep ? addr32 ? cpu.ecx : CX : 1;
+		int step = cpu.eflags & 0x400 ? -(int)size : (int)size;
+		while (n--) {
+			if (op < 0x6E) {
+				u32 v = port_in(DX, (int)size);
+				memcpy(PTR(cpu.es, DI), &v, size);
+				SET16(cpu.edi, DI + (u32)step);
+			} else {
+				u32 v = 0;
+				memcpy(&v, PTR(seg < 0 ? cpu.ds : (u32)seg, SI), size);
+				port_out(DX, v, (int)size);
+				SET16(cpu.esi, SI + (u32)step);
+			}
+		}
+		if (rep)
+			SET16(cpu.ecx, 0);
+		break;
+	}
+	default: {
+		const u8 *b = PTR(cpu.cs, cpu.eip);
+		trouble("can't do %02x %02x %02x %02x at %04x:%04x", b[0], b[1], b[2], b[3], cpu.cs, cpu.eip);
+		quit(255);
+	}
+	}
+	cpu.eip = ip & 0xFFFF;
+}
+
+void step(void)
+{
+	if (napped) {
+		napped = 0;
+		bios_tick();
+	}
+	if ((cpu.eflags & FL_I) && !in_bios && bios_irq(irqs) >= 0)
+		take_irq();
+	cpu.pending = !in_bios && bios_irq(irqs) >= 0;
+	dpmi_watch();
+	snd_before();
+	pit_before();
+	long why = __x86_trap14((long)X_VM86, (long)&cpu);
+	flip_after();
+	if (cpu.opln)
+		snd_after();
+	switch (why) {
+	case VM_TICK:
+#ifdef TRACE
+		{ static u32 t; if (hz200() - t > 200) { t = hz200(); fprintf(stderr, "{pm%d %04x:%08x fl%x ss%04x sp%08x irqs%x can%d ds%x}\r\n", (int)cpu.pm, cpu.cs, cpu.eip, cpu.eflags, cpu.ss, cpu.esp, irqs, bios_irq(255), cpu.ds); } }
+#endif
+		bios_tick();
+		break;
+	case VM_IRQ:
+		break;
+	case VM_HWIRQ:
+		gus_irq();
+		break;
+	case VM_INSN:
+		if (cpu.pm)
+			dpmi_instruction();
+		else
+			instruction();
+		break;
+	case VM_PAGE:
+		if (cpu.pm) {
+			dpmi_exception(14);
+			break;
+		}
+		trouble("touched memory at %08x, from %04x:%04x", cpu.addr, cpu.cs, cpu.eip);
+		quit(255);
+		break;
+	case VM_TRAP:
+		if (cpu.pm && cpu.vec == 1)             /* the watching is over */
+			break;
+		if (cpu.pm) {
+			dpmi_exception(cpu.vec);
+			break;
+		}
+		trouble("processor exception %u at %04x:%04x", cpu.vec, cpu.cs, cpu.eip);
+		quit(255);
+		break;
+	default:
+		trouble("needs memory protection switched on and a 32-bit kernel");
+		quit(255);
+	}
+}
+
+void call_bios(u32 ax, u32 bx, u32 cx, u32 dx)
+{
+	struct vm86 keep = cpu;
+	if (in_bios)
+		return;
+	in_bios = 1;
+	bios_back = 0;
+	cpu.eax = ax;
+	cpu.ebx = bx;
+	cpu.ecx = cx;
+	cpu.edx = dx;
+	cpu.ebp = 0;
+	cpu.ds = cpu.es = 0;
+	cpu.ss = 0x0400;                        /* a stack in "DOS" */
+	cpu.esp = 0x3FF0;
+	cpu.eflags = 0;
+	rpush(0);
+	rpush(ROM);
+	rpush(STUBS + 4 * 0xF2);
+	cpu.cs = bios10 >> 16;
+	cpu.eip = bios10 & 0xFFFF;
+	while (!bios_back)
+		step();
+	keep.vga = cpu.vga;
+	cpu = keep;
+	in_bios = 0;
+}
+
+static jmp_buf top;
+void top_level(void) { longjmp(top, 1); }
+
+extern char **environ;
+
+int main(void)
+{
+	const char *prog = *(const char **)((char *)_base + 0x60);
+	char tail[130], *t;
+	long edge = gus_wanted() ? 0x20000 : 4096, block = Mxalloc(0x100000L + edge, 3);
+	int n;
+
+	if (!prog)
+		return 1;
+	if (block <= 0 || !(mem = (u8 *)((block + edge - 1) & ~(edge - 1)))) {
+		(void)Cconws("DOS program: not enough memory\r\n");
+		return -39;
+	}
+	memset(mem, 0, 0x100000);
+	/* the command line: a length byte and the text; 127 is ARGV's sign */
+	t = _base->p_cmdlin;
+	n = (u8)t[0];
+	if (n > 126)
+		n = (int)strlen(t + 1);
+	if (n > 126)
+		n = 126;
+	memcpy(tail, t + 1, (size_t)n);
+	tail[n] = 0;
+	for (t = tail; *t; t++)
+		if (*t == '\r' || *t == '\n')
+			*t = 0;
+
+	cpu.mem = (u32)mem;
+	bios_init();
+	mem_init();
+	screen_init();
+	bios_fonts();
+	(void)__x86_trap14((long)X_VMINPUT, 1L);
+	screen_managed();
+	snd_open();
+	gus_open();
+	dos_init(prog, tail, environ);
+
+	(void)setjmp(top);
+	for (;;)
+		step();
+}

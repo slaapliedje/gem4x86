@@ -1,0 +1,32 @@
+vq_vgdos 5f46534d
+ok   a GDOS with outline fonts
+fonts 8
+ok   8 outline fonts
+font 1 id 1 System Font
+font 2 id 5648 Bitstream Charter
+font 3 id 5649 Bitstream Charter Italic
+font 4 id 5709 Bitstream Charter Black
+font 5 id 5710 Bitstream Charter Black Italic
+font 6 id 5419 Courier 10 Pitch
+font 7 id 5582 Courier 10 Pitch Italic
+font 8 id 5583 Courier 10 Pitch Bold
+font 9 id 5611 Courier 10 Pitch Bold Italic
+ok   Charter is there
+arbpt32 188000, char 42 31 cell 42 40
+ok   vst_arbpt32 returns 24.5
+extent 208 40
+advance W 28 0 13832 0
+advance32 W 1cd820
+ok   both advances agree
+screen text 92c32fb5
+xfntinfo format 2 id 5648 index 2 'Bitstream Charter' 'C:\GEMSYS\FONT0648.SPD' 10 sizes 8 48
+ok   vqt_xfntinfo
+outline g: 78 points, 11,-14 91fb7cd5
+ok   v_getoutline has points
+bitmap R 21 x 22, advance 14143e, words 102d4984
+ok   v_getbitmap_info
+ok   memory device opens
+memory device 5236b7b9
+printer 4959 x 7014
+ok   printer opens
+GDOS: 0 failed

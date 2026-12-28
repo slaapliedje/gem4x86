@@ -1,0 +1,9 @@
+XMS 1
+a megabyte free 1
+256 KB 1
+there 1 and back 1, the same 1
+freed 1, again 0 error a2
+EMS 1
+frame 0, 6 pages 0
+pages: FEDCBA, a seventh: 8a
+freed 0

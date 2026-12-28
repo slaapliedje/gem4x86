@@ -1,0 +1,22 @@
+# Licences
+
+gem4x86 as a whole is free software under the **GNU General Public License, version 2 or later** (`COPYING`). It comes
+without any warranty. It contains no code of Atari's.
+
+| Part | From | Licence |
+|---|---|---|
+| Everything not named below | gem4x86 | GPL 2 or later |
+| `third_party/xgem`: AES, VDI, desktop | [XGEM](https://github.com/FrankBRetro/xgem), Copyright (C) 2026 Francis C Bullen; changed for the PC | GPL 2 or later |
+| `third_party/gem4xe`: the control panel | [gem4xe](https://github.com/slaapliedje/gem4xe), partly from EmuTOS | GPL 2 or later; `src/app/cpx.h` LGPL 2.1 or later |
+| `kernel/font8x16.c`, `m68k/fonts.c`: the system fonts, with € and ¤ added | [EmuTOS](https://emutos.sourceforge.io/), Copyright (C) 2001-2021 The EmuTOS development team | GPL 2 or later |
+| `third_party/musashi`: the 68000 processor; changed | [Musashi](https://github.com/kstenerud/Musashi), Copyright 1998-2002 Karl Stenerud | MIT, `licenses/musashi.txt` |
+| `third_party/musashi/softfloat` | gem4x86; it stands in the place of SoftFloat 2b, whose terms do not go with the GPL | GPL 2 or later |
+| `third_party/lwip`: TCP/IP | [lwIP](https://savannah.nongnu.org/projects/lwip/), Copyright (c) 2001-2004 Swedish Institute of Computer Science | BSD, `licenses/lwip.txt` |
+| `kernel/layouts.c`: made from the keyboard layouts | [xkeyboard-config](https://www.freedesktop.org/wiki/Software/XKeyboardConfig/) | MIT and similar, `licenses/xkeyboard-config.txt` |
+
+Linked into the programs, from the [SDK](https://github.com/slaapliedje/tosx86-sdk):
+
+| Library | Licence |
+|---|---|
+| [MiNTLib](https://github.com/slaapliedje/mintlib/tree/x86), the C library | by file: LGPL, MiNTLib licence, BSD, public domain. **gem4x86's programs use the MiNTLib.** |
+| [gemlib](https://github.com/slaapliedje/gemlib/tree/x86), the GEM bindings | public domain |

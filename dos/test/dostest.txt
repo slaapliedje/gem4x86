@@ -1,0 +1,35 @@
+video 0a03 1555, memory 640 KB
+keys: 1 97 0 59 0
+DOS 5, argc 2
+mkdir 0 again -1
+wrote 12, at 7 read 'world'
+size 21 after a gap to 20
+stamp 1ecf 63c0
+dup shares the position: 3
+closed: -6
+open nothing -2, bad path -3
+rename 0
+attribute 01, delete -5
+  .            10 0
+  ..           10 0
+  B.TXT        00 21
+find ends with -18
+cwd \DTEST
+remove the current one 0
+rmdir 0
+NUL: wrote 3 read 0
+NUL is a device: 1
+ioctl 0 ok: 1
+blocks lie 101 and 101 apart
+grow into the hole: 0
+too much: 8, most 201
+all of it: 8
+free nonsense: -9
+own interrupt: 42, called 1
+timer: 9 ticks, 9 calls
+interrupts on: 1
+child of me: <one><two><words>
+exit code 50
+no such program: -1
+tail 3, ends with 0d, all memory ours 1
+float 3.1429

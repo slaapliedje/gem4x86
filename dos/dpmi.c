@@ -1,0 +1,814 @@
+/*
+ * A DPMI 0.9 host: protected mode for DOS extenders (DOS/4GW, PMODE/W and
+ * others). The client runs in ring 3 with its own segments (tos/vm86.h,
+ * X_VMLDT) on the same addresses as we do, so its memory is ordinary memory
+ * of ours. INT, HLT, CLI and ports trap; we do them here.
+ *
+ * Going back to real mode for a DOS or BIOS call, and handlers called from
+ * there, are nested runs of step(): each ends at a hlt of its own in the ROM.
+ */
+#include <stdio.h>
+#include <string.h>
+#include <osbind.h>
+#include "rundos.h"
+
+#define PMSTUB  0xD000u                 /* ROM offsets: PMSTUB + 2n is the default handler of INT n */
+#define PMBACK  0xD200u                 /* a nested run in protected mode returns here */
+#define EXCSTUB 0xD210u                 /* default exception handlers, + 2n */
+#define TOREAL  0xD260u                 /* raw mode switch, called in protected mode */
+#define TOPM    0xD264u                 /* and in real mode */
+#define PMRETF  0xD268u                 /* save state: nothing to save */
+#define EXCBACK 0xD26Cu                 /* an exception handler returns here */
+#define CALLBK  0xD280u                 /* real-mode callbacks, + 2n */
+#define NCB     16
+
+struct seg { u32 base, limit; u16 rights; u8 used; };   /* rights as LAR gives them, >> 8: G D .. P DPL S type */
+static struct seg ldt[VM_NLDT];
+#define HOSTSTACK 0x4000u               /* linear: 0x4000 to 0x5FF0 */
+#define HOSTTOP   0x1FF0u
+
+static u32 hostsp;                      /* the host's stack for handlers, in "DOS" */
+static int client, wide;                /* there is one; it is a 32-bit one */
+static struct { u16 sel; u32 off; } ivec[256], evec[32];
+static struct { u16 sel; u32 off; u16 rsel; u32 roff; int used; } cb[NCB];
+static struct { u8 *at; u32 len; } blocks[256];
+static u16 romsel, hostsel, dossel[256];
+static int back, nest;
+
+static void load(u32 i)                 /* tell the kernel */
+{
+	const struct seg *s = &ldt[i];
+	u32 lim = s->limit, r = s->rights;
+	if (!s->used) {
+		(void)__x86_trap14((long)X_VMLDT, (long)i, 0L, 0L);
+		return;
+	}
+	if (lim > 0xFFFFF) { lim >>= 12; r |= 0x8000; }
+	else r &= ~0x8000u;
+	(void)__x86_trap14((long)X_VMLDT, (long)i, (long)((lim & 0xFFFF) | s->base << 16),
+	                   (long)((s->base >> 16 & 0xFF) | (r & 0xFF) << 8 | (lim & 0xF0000) | (r & 0xD000) << 8 | (s->base & 0xFF000000u)));
+}
+
+static u32 new_sel(u32 n)               /* n in a row; the first one, or 0 */
+{
+	for (u32 i = 16; i + n <= VM_NLDT; i++) {
+		u32 k = 0;
+		while (k < n && !ldt[i + k].used)
+			k++;
+		if (k == n) {
+			for (k = 0; k < n; k++) {
+				ldt[i + k] = (struct seg){ 0, 0, 0xF2, 1 };
+				load(i + k);
+			}
+			return i << 3 | 7;
+		}
+		i += k;
+	}
+	return 0;
+}
+
+static u32 make_sel(u32 base, u32 limit, u32 rights)
+{
+	u32 s = new_sel(1);
+	if (s) {
+		ldt[s >> 3] = (struct seg){ base, limit, (u16)rights, 1 };
+		load(s >> 3);
+	}
+	return s;
+}
+
+static struct seg *seg(u32 sel) { return (sel & 4) && sel >> 3 < VM_NLDT && ldt[sel >> 3].used ? &ldt[sel >> 3] : NULL; }
+static u32 base(u32 sel)
+{
+	struct seg *s = seg(sel & 0xFFFF);
+	return s ? s->base : (sel & 0xFFFC) == 0x40 ? 0x400 : 0;
+}
+static int big(u32 sel) { struct seg *s = seg(sel & 0xFFFF); return s && s->rights & 0x4000; }
+
+u8 *linear(u32 a)                       /* where a program's address is for us */
+{
+	if (a < 0x110000 && !(hw && a >= 0xA0000 && a < 0xC0000))
+		return mem + (a & 0xFFFFF);
+	return (u8 *)a;
+}
+#define P16(p) (((u16p *)(p))->v)
+#define P32(p) (((u32p *)(p))->v)
+
+static u32 sp(void) { return big(cpu.ss) ? cpu.esp : SP; }
+static void setsp(u32 v) { if (big(cpu.ss)) cpu.esp = v; else SET16(cpu.esp, v); }
+static u8 *stack(u32 o) { u32 s = sp() + o; return linear(base(cpu.ss) + (big(cpu.ss) ? s : s & 0xFFFF)); }
+
+static void ppush(u32 x, int w)
+{
+	setsp(sp() - (w ? 4 : 2));
+	if (w) P32(stack(0)) = x;
+	else P16(stack(0)) = (u16)x;
+}
+
+int dpmi_active(void) { return client; }
+int dpmi_depth(void) { return client ? (int)(HOSTTOP - hostsp) / 0x400 : 0; }  /* handlers inside each other */
+static int hostsp_used(void) { return hostsp != HOSTTOP; }      /* in an interrupt handler: off is right */
+
+/* ---- nested runs ------------------------------------------------------------------------ */
+
+struct rmcs {                           /* the client's structure for real-mode registers */
+	u32 edi, esi, ebp, res, ebx, edx, ecx, eax;
+	u16 flags, es, ds, fs, gs, ip, cs, sp, ss;
+} __attribute__((packed));
+
+static void run_nested(void)            /* until a hlt that ends one sets back */
+{
+	int me = ++nest;
+	back = 0;
+	while (!(back && nest == me))
+		step();
+	back = 0;
+	nest = me - 1;
+}
+
+static u32 rm_depth;
+
+/* Real mode from protected: kind 0 INT n, 1 far call, 2 far call with flags. */
+static void real(struct rmcs *r, int kind, u32 n, const u16 *args, u32 nargs)
+{
+	struct vm86 keep = cpu;
+	cpu.pm = 0;
+	cpu.eax = r->eax; cpu.ebx = r->ebx; cpu.ecx = r->ecx; cpu.edx = r->edx;
+	cpu.esi = r->esi; cpu.edi = r->edi; cpu.ebp = r->ebp;
+	cpu.ds = r->ds; cpu.es = r->es; cpu.fs = r->fs; cpu.gs = r->gs;
+	if (r->ss | r->sp) {
+		cpu.ss = r->ss;
+		cpu.esp = r->sp;
+	} else {                                        /* one of ours: 0100h, 2 KB a level */
+		cpu.ss = 0x0100;
+		cpu.esp = 0x2FF0 - (rm_depth & 7) * 0x600;
+	}
+	rm_depth++;
+	cpu.eflags = (r->flags & 0xDD5u) | (kind == 1 ? (keep.eflags | r->flags) & FL_I : 0);
+	for (u32 i = nargs; i--; )
+		rpush(args[i]);
+	if (kind != 1)
+		rpush(r->flags & 0xDD5u);
+	rpush(ROM);
+	rpush(STUBS + 4 * 0xF4);
+	if (kind == 0) {
+		cpu.eip = M16(4 * n);
+		cpu.cs = M16(4 * n + 2);
+	} else {
+		cpu.eip = r->ip;
+		cpu.cs = r->cs;
+	}
+	run_nested();
+	rm_depth--;
+	r->eax = cpu.eax; r->ebx = cpu.ebx; r->ecx = cpu.ecx; r->edx = cpu.edx;
+	r->esi = cpu.esi; r->edi = cpu.edi; r->ebp = cpu.ebp;
+	r->ds = (u16)cpu.ds; r->es = (u16)cpu.es; r->fs = (u16)cpu.fs; r->gs = (u16)cpu.gs;
+	r->flags = (u16)cpu.eflags;
+	keep.vga = cpu.vga;
+	cpu = keep;
+}
+
+/* Protected mode, a handler that ends with iret. The caller has set cpu's
+ * other registers; keep is what comes back. */
+static void handler(u32 sel, u32 off)
+{
+	u32 was = hostsp;
+	cpu.pm = 1;
+	cpu.ss = hostsel;
+	cpu.esp = hostsp;
+	ppush((cpu.eflags & 0xFFFF) | 2, wide);
+	ppush(romsel, wide);
+	ppush(PMBACK, wide);
+	hostsp -= 0x400;
+	if (hostsp < 0x400) {
+		trouble("too many interrupts inside each other");
+		quit(255);
+	}
+	cpu.eflags &= ~FL_I;
+	cpu.cs = sel;
+	cpu.eip = off;
+	run_nested();
+	hostsp = was;
+}
+
+/* A hardware interrupt while there is a client: its handler, in whatever
+ * mode the program is; or else real mode's. */
+int dpmi_irq(int n)
+{
+	if (!client)
+		return 0;
+	if (ivec[8 + n].sel != romsel) {
+		struct vm86 keep = cpu;
+		cpu.ds = cpu.es = cpu.fs = cpu.gs = 0;
+#ifdef TRACE
+		fprintf(stderr, "(irq%d at %d %04x:%08x sp %04x:%08x hsp%x\r\n", n, keep.pm, keep.cs, keep.eip, keep.ss, keep.esp, hostsp);
+#endif
+		handler(ivec[8 + n].sel, ivec[8 + n].off);
+#ifdef TRACE
+		fprintf(stderr, ")irq%d hsp%x\r\n", n, hostsp);
+#endif
+		keep.vga = cpu.vga;
+		cpu = keep;
+		return 1;
+	}
+	if (!cpu.pm)
+		return 0;
+	struct rmcs r;
+	memset(&r, 0, sizeof r);
+	real(&r, 0, 8 + (u32)n, NULL, 0);
+	return 1;
+}
+
+/* a far call in real mode with these registers, from protected mode (the mouse's handler) */
+void dpmi_far(u32 cs, u32 ip, u32 ax, u32 bx, u32 cx, u32 dx, u32 si, u32 di)
+{
+	struct rmcs r;
+	memset(&r, 0, sizeof r);
+	r.eax = ax; r.ebx = bx; r.ecx = cx; r.edx = dx; r.esi = si; r.edi = di;
+	r.cs = (u16)cs;
+	r.ip = (u16)ip;
+	real(&r, 1, 0, NULL, 0);
+}
+
+/* ---- entering ------------------------------------------------------------------------------ */
+
+/* The far call INT 2Fh, 1687h gives out: the caller goes on in protected mode. */
+void dpmi_enter(void)
+{
+	u32 ret = M16(LIN(cpu.ss, SP)), cs = M16(LIN(cpu.ss, SP + 2)), p;
+	if (client) {
+		cpu.eip = ret;
+		cpu.cs = cs;
+		SET16(cpu.esp, SP + 4);
+		cpu.eflags |= FL_C;
+		return;
+	}
+	client = 1;
+	wide = AX & 1;
+#ifdef TRACE
+	fprintf(stderr, "<DPMI %d bit>\r\n", wide ? 32 : 16);
+#endif
+	memset(ldt, 0, sizeof ldt);
+	romsel = (u16)make_sel(ROM * 16, 0xFFFF, 0xFA);
+	hostsel = (u16)make_sel(HOSTSTACK, 0x1FFF, wide ? 0x40F2 : 0xF2);
+	hostsp = HOSTTOP;
+	for (u32 n = 0; n < 256; n++) {
+		M8(ROM * 16 + PMSTUB + 2 * n) = 0xF4;
+		ivec[n].sel = romsel;
+		ivec[n].off = PMSTUB + 2 * n;
+	}
+	for (u32 n = 0; n < 32; n++) {
+		M8(ROM * 16 + EXCSTUB + 2 * n) = 0xF4;
+		evec[n].sel = romsel;
+		evec[n].off = EXCSTUB + 2 * n;
+	}
+	for (u32 n = 0; n < NCB; n++) {
+		M8(ROM * 16 + CALLBK + 2 * n) = 0xF4;
+		cb[n].used = 0;
+	}
+	M8(ROM * 16 + PMBACK) = M8(ROM * 16 + TOREAL) = M8(ROM * 16 + TOPM) = M8(ROM * 16 + EXCBACK) = 0xF4;
+	M8(ROM * 16 + PMRETF) = 0xCB;                   /* retf; 66h before it for 32 bits */
+	if (wide) {
+		M8(ROM * 16 + PMRETF) = 0x66;
+		M8(ROM * 16 + PMRETF + 1) = 0xCB;
+	}
+	M8(ROM * 16 + PMRETF + 2) = 0xCB;
+	memset(dossel, 0, sizeof dossel);
+	memset(blocks, 0, sizeof blocks);
+	back = nest = 0;
+	rm_depth = 0;
+
+	p = dos_psp();
+	u32 ds = cpu.ds, ss = cpu.ss, s = SP + 4;
+	cpu.cs = make_sel(cs * 16, 0xFFFF, 0xFA);
+	cpu.ds = make_sel(ds * 16, 0xFFFF, 0xF2);
+	cpu.ss = ds == ss ? cpu.ds : make_sel(ss * 16, 0xFFFF, wide ? 0x40F2 : 0xF2);
+	if (ds == ss && wide) {
+		ldt[cpu.ds >> 3].rights = 0x40F2;
+		load(cpu.ds >> 3);
+	}
+	cpu.es = make_sel(p * 16, 0xFF, 0xF2);
+	M16(p * 16 + 0x2C) = (u16)(M16(p * 16 + 0x2C) ? make_sel(M16(p * 16 + 0x2C) * 16, 0xFFFF, 0xF2) : 0);
+	cpu.fs = cpu.gs = 0;
+	cpu.esp = s & 0xFFFF;
+	cpu.eip = ret;
+	cpu.eflags &= ~FL_C;
+	cpu.pm = 1;
+}
+
+void dpmi_end(void)                     /* the client's program is over */
+{
+	if (!client)
+		return;
+	client = 0;
+	cpu.pm = 0;
+	for (int i = 0; i < 256; i++)
+		if (blocks[i].at) {
+			(void)Mfree(blocks[i].at);
+			blocks[i].at = NULL;
+		}
+	for (u32 i = 0; i < VM_NLDT; i++)
+		if (ldt[i].used) {
+			ldt[i].used = 0;
+			load(i);
+		}
+}
+
+/* ---- INT 31h ----------------------------------------------------------------------------------- */
+
+static int d_err(u32 e)
+{
+	SETAX(e);
+	cpu.eflags |= FL_C;
+	return 1;
+}
+
+static void setreg(u32 *r, u32 v) { if (wide) *r = v; else SET16(*r, v); }
+static u32 reg(u32 r) { return wide ? r : r & 0xFFFF; }
+
+static u32 block_new(u32 len)           /* the index + 1, or 0 */
+{
+	int i;
+	long free = Mxalloc(-1L, 3);
+	len = (len + 4095) & ~4095u;
+	for (i = 0; i < 256 && blocks[i].at; i++)
+		;
+	if (i == 256 || !len || (long)len > free - 1024 * 1024L)
+		return 0;
+	blocks[i].at = (u8 *)Mxalloc((long)len, 3);
+	if ((long)blocks[i].at <= 0) {
+		blocks[i].at = NULL;
+		return 0;
+	}
+	blocks[i].len = len;
+	return (u32)i + 1;
+}
+
+static int int31(void)
+{
+#ifdef TRACE
+	{ static int c; if (c++ < 9000 && AH != 0 && AX != 0x0204) fprintf(stderr, "<31 ax%04x bx%04x cx%04x dx%08x si%04x di%08x es%04x at %04x:%08x>\r\n", AX, BX, CX, cpu.edx, SI, cpu.edi, cpu.es, cpu.cs, cpu.eip); }
+#endif
+	u32 fn = AX, s = BX, i;
+	struct seg *g = seg(BX);
+	cpu.eflags &= ~FL_C;
+	switch (fn) {
+	case 0x0000: i = CX ? new_sel(CX) : 0; if (!i) return d_err(0x8011); SETAX(i); break;
+	case 0x0001: if (!g) return d_err(0x8022);
+		g->used = 0; load(s >> 3);
+		if ((cpu.ds ^ s) < 4) cpu.ds = 0;
+		if ((cpu.es ^ s) < 4) cpu.es = 0;
+		if ((cpu.fs ^ s) < 4) cpu.fs = 0;
+		if ((cpu.gs ^ s) < 4) cpu.gs = 0;
+		break;
+	case 0x0002: {
+		for (i = 0; i < 256; i++)
+			if (dossel[i] && base(dossel[i]) == s * 16) {
+				SETAX(dossel[i]);
+				return 1;
+			}
+		u32 n = make_sel(s * 16, 0xFFFF, 0xF2);
+		if (!n) return d_err(0x8011);
+		for (i = 0; i < 256 && dossel[i]; i++)
+			;
+		if (i < 256) dossel[i] = (u16)n;
+		SETAX(n);
+		break;
+	}
+	case 0x0003: SETAX(8); break;
+	case 0x0006: if (!g) return d_err(0x8022); SET16(cpu.ecx, g->base >> 16); SET16(cpu.edx, g->base); break;
+	case 0x0007: if (!g) return d_err(0x8022); g->base = CX << 16 | DX; load(s >> 3); break;
+	case 0x0008: if (!g) return d_err(0x8022);
+		g->limit = CX << 16 | DX;
+		if (g->limit > 0xFFFFF) g->limit |= 0xFFF;
+		load(s >> 3);
+		break;
+	case 0x0009: if (!g) return d_err(0x8022); g->rights = (u16)((CX & 0xD0FF) | 0x70); load(s >> 3); break;
+	case 0x000A: if (!g) return d_err(0x8022);
+		i = make_sel(g->base, g->limit, (g->rights & 0xFFF1u) | 2);
+		if (!i) return d_err(0x8011);
+		SETAX(i);
+		break;
+	case 0x000B: case 0x000C: {
+		u8 *p = linear(base(cpu.es) + reg(cpu.edi));
+		if (!g && !(fn == 0x000C && (s & 4) && s >> 3 < VM_NLDT)) return d_err(0x8022);
+		if (fn == 0x000B) {
+			u32 lim = g->limit > 0xFFFFF ? g->limit >> 12 : g->limit, r = g->rights | (g->limit > 0xFFFFF ? 0x8000u : 0);
+			P16(p) = (u16)lim;
+			P16(p + 2) = (u16)g->base;
+			p[4] = (u8)(g->base >> 16);
+			p[5] = (u8)r;
+			p[6] = (u8)((lim >> 16 & 15) | (r >> 8 & 0xD0));
+			p[7] = (u8)(g->base >> 24);
+		} else {
+			g = &ldt[s >> 3];
+			u32 lim = P16(p) | (u32)(p[6] & 15) << 16;
+			g->base = P16(p + 2) | (u32)p[4] << 16 | (u32)p[7] << 24;
+			g->limit = p[6] & 0x80 ? lim << 12 | 0xFFF : lim;
+			g->rights = (u16)(p[5] | 0x70 | (p[6] & 0xD0) << 8);
+			g->used = 1;
+			load(s >> 3);
+		}
+		break;
+	}
+	case 0x000D: if (!(s & 4) || s >> 3 >= 16 || ldt[s >> 3].used) return d_err(0x8011);
+		ldt[s >> 3] = (struct seg){ 0, 0, 0xF2, 1 };
+		load(s >> 3);
+		break;
+	case 0x0100: {
+		u32 most, n = dos_alloc(s, &most);
+		if (!n) { SET16(cpu.ebx, most); return d_err(8); }
+		i = make_sel(n * 16, s * 16 - 1, 0xF2);
+		SETAX(n);
+		SET16(cpu.edx, i);
+		break;
+	}
+	case 0x0101: g = seg(DX); if (!g) return d_err(0x8022);
+		dos_free(g->base >> 4); g->used = 0; load(DX >> 3); break;
+	case 0x0102: { g = seg(DX); if (!g) return d_err(0x8022);
+		u32 most; if (!dos_resize(g->base >> 4, s, &most)) { SET16(cpu.ebx, most); return d_err(8); }
+		g->limit = s * 16 - 1; load(DX >> 3); break; }
+	case 0x0200: SET16(cpu.edx, M16(4 * BL)); SET16(cpu.ecx, M16(4 * BL + 2)); break;
+	case 0x0201: M16(4 * BL) = (u16)DX; M16(4 * BL + 2) = (u16)CX; break;
+	case 0x0202: SET16(cpu.ecx, evec[BL & 31].sel); setreg(&cpu.edx, evec[BL & 31].off); break;
+	case 0x0203: evec[BL & 31].sel = (u16)CX; evec[BL & 31].off = reg(cpu.edx); break;
+	case 0x0204: SET16(cpu.ecx, ivec[BL].sel); setreg(&cpu.edx, ivec[BL].off); break;
+	case 0x0205: ivec[BL].sel = (u16)CX; ivec[BL].off = reg(cpu.edx); break;
+	case 0x0300: case 0x0301: case 0x0302: {
+		struct rmcs *r = (struct rmcs *)linear(base(cpu.es) + reg(cpu.edi)), t = *r;
+		const u16 *args = (const u16 *)(const void *)stack(0);
+		real(&t, (int)(fn & 3), BL, args, CX);
+		t.cs = r->cs; t.ip = r->ip; t.ss = r->ss; t.sp = r->sp;
+		*r = t;
+		cpu.eflags &= ~FL_C;
+		break;
+	}
+	case 0x0303:
+		for (i = 0; i < NCB && cb[i].used; i++)
+			;
+		if (i == NCB) return d_err(0x8015);
+		cb[i].used = 1;
+		cb[i].sel = (u16)cpu.ds; cb[i].off = reg(cpu.esi);
+		cb[i].rsel = (u16)cpu.es; cb[i].roff = reg(cpu.edi);
+		SET16(cpu.ecx, ROM);
+		SET16(cpu.edx, CALLBK + 2 * i);
+		break;
+	case 0x0304: i = (DX - CALLBK) / 2; if (i >= NCB) return d_err(0x8024); cb[i].used = 0; break;
+	case 0x0305: SETAX(0); SET16(cpu.ebx, ROM); SET16(cpu.ecx, PMRETF + 2);
+		SET16(cpu.esi, romsel); setreg(&cpu.edi, PMRETF); break;
+	case 0x0306: SET16(cpu.ebx, ROM); SET16(cpu.ecx, TOPM); SET16(cpu.esi, romsel); setreg(&cpu.edi, TOREAL); break;
+	case 0x0400: SETAX(0x005A); SET16(cpu.ebx, 5); SETL(cpu.ecx, 4); SET16(cpu.edx, 0x0870); break;
+	case 0x0500: {
+		u8 *p = linear(base(cpu.es) + reg(cpu.edi));
+		long n = Mxalloc(-1L, 3) - 1024 * 1024L;
+		u32 f = n > 0 ? (u32)n & ~4095u : 0;
+		if (f > 64u << 20) f = 64u << 20;
+		memset(p, 0xFF, 48);
+		P32(p) = f;
+		for (i = 1; i < 10; i++)
+			if (i != 8) P32(p + 4 * i) = f >> 12;
+		P32(p + 32) = 0;
+		break;
+	}
+	case 0x0501: i = block_new(BX << 16 | CX); if (!i) return d_err(0x8013);
+	give:
+		SET16(cpu.ebx, (u32)blocks[i - 1].at >> 16); SET16(cpu.ecx, (u32)blocks[i - 1].at);
+		SET16(cpu.esi, 0x4D45); SET16(cpu.edi, i);
+		break;
+	case 0x0502: i = DI; if (SI != 0x4D45 || !i || i > 256 || !blocks[i - 1].at) return d_err(0x8023);
+		(void)Mfree(blocks[i - 1].at); blocks[i - 1].at = NULL; break;
+	case 0x0503: {
+		u32 o = DI, len = BX << 16 | CX;
+		if (SI != 0x4D45 || !o || o > 256 || !blocks[o - 1].at) return d_err(0x8023);
+		if (((len + 4095) & ~4095u) <= blocks[o - 1].len) { i = o; goto give; }
+		i = block_new(len);
+		if (!i) return d_err(0x8013);
+		memcpy(blocks[i - 1].at, blocks[o - 1].at, blocks[o - 1].len);
+		(void)Mfree(blocks[o - 1].at);
+		blocks[o - 1].at = NULL;
+		goto give;
+	}
+	case 0x0600: case 0x0601: case 0x0602: case 0x0603: case 0x0702: case 0x0703: break;
+	case 0x0604: SET16(cpu.ebx, 0); SET16(cpu.ecx, 4096); break;
+	case 0x0800: break;                             /* addresses are what they are: bx:cx stays */
+	case 0x0801: break;
+	case 0x0900: case 0x0901: case 0x0902:
+		i = cpu.eflags & FL_I ? 1 : 0;
+		if (fn == 0x0900) cpu.eflags &= ~FL_I;
+		if (fn == 0x0901) cpu.eflags |= FL_I;
+		SETAL(i);
+		break;
+	case 0x0E00: SETAX(0x4D); break;
+	case 0x0E01: break;
+	default: return d_err(0x8001);
+	}
+	return 1;
+}
+
+/* ---- protected mode's interrupts ------------------------------------------------------------------ */
+
+/* INT n that no handler of the client's has taken: DOS's or the BIOS's, in real mode. */
+static void reflect(u32 n)
+{
+	struct rmcs r;
+	if (n == 0x31) {
+		(void)int31();
+		return;
+	}
+	if (n == 0x2F && AX == 0x1686) {
+		SETAX(0);
+		return;
+	}
+	if (n == 0x2F && AX == 0x168A) {
+		SETAL(0x01);
+		return;
+	}
+	if (n == 0x21 && AH == 0x4C) {
+		dos_exit(AL);                           /* does not return */
+	}
+	memset(&r, 0, sizeof r);
+	r.eax = cpu.eax; r.ebx = cpu.ebx; r.ecx = cpu.ecx; r.edx = cpu.edx;
+	r.esi = cpu.esi; r.edi = cpu.edi; r.ebp = cpu.ebp;
+	r.flags = (u16)cpu.eflags;
+	/* a selector that is a segment goes along: some count on it */
+	r.ds = (u16)(base(cpu.ds) < 0x100000 && !(base(cpu.ds) & 15) ? base(cpu.ds) >> 4 : 0);
+	r.es = (u16)(base(cpu.es) < 0x100000 && !(base(cpu.es) & 15) ? base(cpu.es) >> 4 : 0);
+	real(&r, 0, n, NULL, 0);
+	cpu.eax = r.eax; cpu.ebx = r.ebx; cpu.ecx = r.ecx; cpu.edx = r.edx;
+	cpu.esi = r.esi; cpu.edi = r.edi; cpu.ebp = r.ebp;
+	cpu.eflags = (cpu.eflags & ~0x8D5u) | (r.flags & 0x8D5u);
+}
+
+static void iret(void)                  /* of the client's kind; the arithmetic flags stay ours */
+{
+	int w = wide ? 4 : 2;
+	cpu.eip = wide ? P32(stack(0)) : P16(stack(0));
+	cpu.cs = P16(stack((u32)w));
+	u32 f = P16(stack((u32)w * 2));
+	setsp(sp() + (u32)w * 3);
+	/* the IF on the stack says nothing: PUSHF saw the real one. It stays as it is */
+	cpu.eflags = (cpu.eflags & (0x8D5u | FL_I)) | (f & 0x400u);
+}
+
+static void soft_int(u32 n)             /* the client executes INT n; eip is behind it */
+{
+#ifdef TRACE
+	{ static int c; if (n != 0x31 && (n != 0x21 || AH < 0x3D || AH > 0x42) && c++ < 1500) fprintf(stderr, "<%02x ax%04x bx%04x cx%04x dx%08x at %04x:%08x>\r\n", n, AX, BX, CX, cpu.edx, cpu.cs, cpu.eip); }
+#endif
+	if (ivec[n].sel == romsel && ivec[n].off == PMSTUB + 2 * n) {
+		reflect(n);
+		return;
+	}
+	ppush((cpu.eflags & 0xFFFF) | 2, wide);
+	ppush(cpu.cs, wide);
+	ppush(cpu.eip, wide);
+	cpu.cs = ivec[n].sel;
+	cpu.eip = ivec[n].off;
+}
+
+static void tell(const char *what)      /* the client can't go on */
+{
+	const u8 *b = linear(base(cpu.cs) + cpu.eip);
+	static struct vm86 c;
+	c = cpu;
+	trouble("%s at %04x:%08x (%02x %02x %02x %02x)", what, c.cs, c.eip, b[0], b[1], b[2], b[3]);
+	fprintf(stderr, "eax %08x ebx %08x ecx %08x edx %08x esi %08x edi %08x\r\nebp %08x ss:esp %04x:%08x ds %04x es %04x fs %04x gs %04x err %x addr %08x\r\n",
+	        c.eax, c.ebx, c.ecx, c.edx, c.esi, c.edi, c.ebp, c.ss, c.esp, c.ds, c.es, c.fs, c.gs, c.err, c.addr);
+	quit(255);
+}
+
+/* The client's handler for an exception, called with a far return to us below
+ * the frame it may change (DPMI 0.9, 3.1). */
+void dpmi_exception(u32 n)
+{
+#ifdef TRACE
+	{ static int c; const u8 *b = linear(base(cpu.cs) + cpu.eip); if (c++ < 60) fprintf(stderr, "EXC %u err %x at %04x:%08x (%02x %02x %02x %02x %02x %02x) addr %x ds %x es %x fs %x gs %x ss:sp %x:%x esi %x edi %x eax %x\r\n", n, cpu.err, cpu.cs, cpu.eip, b[0], b[1], b[2], b[3], b[4], b[5], cpu.addr, cpu.ds, cpu.es, cpu.fs, cpu.gs, cpu.ss, cpu.esp, cpu.esi, cpu.edi, cpu.eax); }
+#endif
+	if (n > 31 || evec[n].sel == romsel) {
+		static char s[40];
+		snprintf(s, sizeof s, "exception %u", n);
+		tell(s);
+	}
+	struct vm86 keep = cpu;
+	u32 was = hostsp;
+	cpu.ss = hostsel;
+	cpu.esp = hostsp;
+	ppush(keep.ss, wide);
+	ppush(keep.esp, wide);
+	ppush((keep.eflags & 0xFFFF) | 2, wide);
+	ppush(keep.cs, wide);
+	ppush(keep.eip, wide);
+	ppush(keep.err, wide);
+	ppush(romsel, wide);
+	ppush(EXCBACK, wide);
+	hostsp -= 0x400;
+	cpu.eflags &= ~FL_I;
+	cpu.cs = evec[n].sel;
+	cpu.eip = evec[n].off;
+	run_nested();
+	/* back by retf: the error code, then the frame */
+	u32 w = wide ? 4 : 2;
+	keep = cpu;
+#define FR(i) (wide ? P32(stack(w * (i))) : P16(stack(w * (i))))
+	u32 ip = FR(1), cs = FR(2), fl = FR(3), s = FR(4), ss = FR(5);
+	keep.eip = ip;
+	keep.cs = cs & 0xFFFF;
+	keep.eflags = (keep.eflags & ~0xDD5u) | (fl & 0xDD5u) | FL_I;
+	keep.esp = s;
+	keep.ss = ss & 0xFFFF;
+	cpu = keep;
+	hostsp = was;
+}
+
+/* ---- the hlts ------------------------------------------------------------------------------------------ */
+
+static int pm_hlt(void)                 /* one of ours in the ROM? */
+{
+	u32 o = cpu.eip;
+	if (cpu.cs != romsel)
+		return 0;
+	if (o >= PMSTUB && o < PMSTUB + 512) {
+		reflect((o - PMSTUB) / 2);
+		iret();
+		return 1;
+	}
+	if (o == PMBACK || o == EXCBACK) {
+		back = 1;
+		return 1;
+	}
+	if (o == TOREAL) {
+#ifdef TRACE
+		{ static int c; if (c++ < 3000) fprintf(stderr, "to real %04x:%04x ss %04x:%04x\r\n", SI, DI, DX, BX); }
+#endif
+		u32 ax = AX, cx = CX, dx = DX, bx = cpu.ebx, si = SI, di = DI;
+		cpu.pm = 0;
+		cpu.ds = ax; cpu.es = cx; cpu.ss = dx; cpu.esp = bx & 0xFFFF; cpu.cs = si; cpu.eip = di;
+		cpu.fs = cpu.gs = 0;
+		return 1;
+	}
+	if (o >= EXCSTUB && o < EXCSTUB + 64) {         /* somebody chained to the default */
+		tell("exception");
+		return 1;
+	}
+	return 0;
+}
+
+int dpmi_real_hlt(void)                 /* in real mode, in the ROM: ours? */
+{
+	u32 o = cpu.eip;
+	if (!client)
+		return 0;
+	if (o == STUBS + 4 * 0xF4) {
+		back = 1;
+		return 1;
+	}
+	if (o == TOPM) {
+#ifdef TRACE
+		{ static int c; if (c++ < 3000) fprintf(stderr, "to pm %04x:%08x\r\n", SI, cpu.edi); }
+#endif
+		u32 ax = AX, cx = CX, dx = DX, bx = wide ? cpu.ebx : BX, si = SI, di = wide ? cpu.edi : DI;
+		cpu.pm = 1;
+		cpu.ds = ax; cpu.es = cx; cpu.ss = dx; cpu.esp = bx; cpu.cs = si; cpu.eip = di;
+		cpu.fs = cpu.gs = 0;
+		return 1;
+	}
+	if (o >= CALLBK && o < CALLBK + 2 * NCB) {
+		u32 i = (o - CALLBK) / 2;
+		struct rmcs *r = (struct rmcs *)linear(base(cb[i].rsel) + cb[i].roff);
+		struct vm86 keep = cpu;
+		r->eax = cpu.eax; r->ebx = cpu.ebx; r->ecx = cpu.ecx; r->edx = cpu.edx;
+		r->esi = cpu.esi; r->edi = cpu.edi; r->ebp = cpu.ebp;
+		r->flags = (u16)cpu.eflags;
+		r->ds = (u16)cpu.ds; r->es = (u16)cpu.es; r->fs = (u16)cpu.fs; r->gs = (u16)cpu.gs;
+		r->cs = (u16)cpu.cs; r->ip = (u16)cpu.eip; r->ss = (u16)cpu.ss; r->sp = (u16)SP;
+		u32 ss = make_sel(cpu.ss * 16, 0xFFFF, 0xF2);
+		cpu.ds = ss;
+		cpu.esi = SP;
+		cpu.es = cb[i].rsel;
+		cpu.edi = cb[i].roff;
+		cpu.fs = cpu.gs = 0;
+		handler(cb[i].sel, cb[i].off);
+		r = (struct rmcs *)linear(base(cpu.es) + reg(cpu.edi));
+		ldt[ss >> 3].used = 0;
+		load(ss >> 3);
+		keep.eax = r->eax; keep.ebx = r->ebx; keep.ecx = r->ecx; keep.edx = r->edx;
+		keep.esi = r->esi; keep.edi = r->edi; keep.ebp = r->ebp;
+		keep.eflags = (keep.eflags & ~0xFD5u) | (r->flags & 0xFD5u);
+		keep.ds = r->ds; keep.es = r->es; keep.fs = r->fs; keep.gs = r->gs;
+		keep.cs = r->cs; keep.eip = r->ip; keep.ss = r->ss;
+		SET16(keep.esp, r->sp);
+		keep.vga = cpu.vga;
+		cpu = keep;
+		return 1;
+	}
+	return 0;
+}
+
+/* Before every run. Interrupts that stay off for 50 ms are forgotten ones: the
+ * kernel (arch/pc/v86.c, v86_quick) looks for the POPF that turns them on again,
+ * but not for ever. */
+void dpmi_watch(void)
+{
+	static u32 since;
+	if (!cpu.pm || (cpu.eflags & FL_I) || hostsp_used())
+		since = 0;
+	else if (!since)
+		since = hz200();
+	else if (hz200() - since > 10) {
+		cpu.eflags |= FL_I;
+		since = 0;
+	}
+}
+
+/* ---- an instruction that trapped in protected mode -------------------------------------------------------- */
+
+void dpmi_instruction(void)
+{
+	const u8 *code = linear(base(cpu.cs) + cpu.eip), *c = code;
+	int w = big(cpu.cs), aw = w, rep = 0, sg = -1;
+	u8 op;
+	for (;;) {
+		op = *c++;
+		if (op == 0x66) w = !big(cpu.cs);
+		else if (op == 0x67) aw = !big(cpu.cs);
+		else if (op == 0xF3 || op == 0xF2) rep = 1;
+		else if (op == 0x26) sg = (int)cpu.es;
+		else if (op == 0x2E) sg = (int)cpu.cs;
+		else if (op == 0x36) sg = (int)cpu.ss;
+		else if (op == 0x3E) sg = (int)cpu.ds;
+		else if (op == 0x64) sg = (int)cpu.fs;
+		else if (op == 0x65) sg = (int)cpu.gs;
+		else if (op != 0xF0) break;
+	}
+	int size = op & 1 ? w ? 4 : 2 : 1;
+	u32 len = (u32)(c - code);
+	switch (op) {
+	case 0xF4:
+		if (pm_hlt())
+			return;
+		if (!(cpu.eflags & FL_I)) {
+			tell("stopped for good (hlt)");
+			return;
+		}
+		nap();
+		break;
+	case 0xFA:
+		cpu.eflags &= ~FL_I;
+		break;
+	case 0xFB: cpu.eflags |= FL_I; break;
+	case 0xCD: {
+		u32 n = *c;
+		cpu.eip += len + 1;
+		soft_int(n);
+		return;
+	}
+	case 0xCC: cpu.eip += len; soft_int(3); return;
+	case 0xE4: case 0xE5: case 0xEC: case 0xED: {
+		u32 v = port_in(op < 0xE8 ? *c : DX, size);
+		if (op < 0xE8) len++;
+		if (size == 1) SETAL(v);
+		else if (size == 2) SETAX(v);
+		else cpu.eax = v;
+		break;
+	}
+	case 0xE6: case 0xE7: case 0xEE: case 0xEF:
+		port_out(op < 0xE8 ? *c : DX, size == 1 ? AL : size == 2 ? AX : cpu.eax, size);
+		if (op < 0xE8) len++;
+		break;
+	case 0x6C: case 0x6D: case 0x6E: case 0x6F: {
+		u32 n = rep ? aw ? cpu.ecx : CX : 1;
+		int st = cpu.eflags & 0x400 ? -size : size;
+		while (n--) {
+			u32 v = 0;
+			if (op < 0x6E) {
+				v = port_in(DX, size);
+				memcpy(linear(base(cpu.es) + (aw ? cpu.edi : DI)), &v, (size_t)size);
+				if (aw) cpu.edi += (u32)st; else SET16(cpu.edi, DI + (u32)st);
+			} else {
+				memcpy(&v, linear(base(sg < 0 ? cpu.ds : (u32)sg) + (aw ? cpu.esi : SI)), (size_t)size);
+				port_out(DX, v, size);
+				if (aw) cpu.esi += (u32)st; else SET16(cpu.esi, SI + (u32)st);
+			}
+		}
+		if (rep) { if (aw) cpu.ecx = 0; else SET16(cpu.ecx, 0); }
+		break;
+	}
+	case 0x0F:
+		if (*c == 0x06) { len++; break; }               /* clts */
+		if (*c == 0x20) {                               /* mov r32, cr0..3: something harmless */
+			u32 *r[8] = { &cpu.eax, &cpu.ecx, &cpu.edx, &cpu.ebx, &cpu.esp, &cpu.ebp, &cpu.esi, &cpu.edi };
+			*r[c[1] & 7] = (c[1] >> 3 & 7) == 0 ? 0x11 : 0;
+			len += 2;
+			break;
+		}
+		if (*c == 0x22 || *c == 0x21 || *c == 0x23) { len += 2; break; }
+		/* fall through */
+	default:
+		cpu.vec = 13;
+		dpmi_exception(13);
+		return;
+	}
+	cpu.eip += len;
+	if (!big(cpu.cs))
+		cpu.eip &= 0xFFFF;
+}

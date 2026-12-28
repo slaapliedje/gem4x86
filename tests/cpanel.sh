@@ -1,0 +1,64 @@
+#!/bin/bash
+# tests/cpanel.sh: the control panel (apps/cpanel, from $GEM4XE) as XGEM's accessory, i386. Its Sound module is opened,
+# System pulled to a half, tried before and after, saved; and the next start has it again. Its Network module, in a
+# network of our own (tests/cpanel/lan.py): a fixed address is typed, the clock is set from a time server, both saved,
+# and the next start has them again. make test-cpanel.
+set -u
+cd "$(dirname "$0")/.."
+SDK=${TOSX86_SDK:-$PWD/../tosx86-sdk} XGEM=${XGEM:-$PWD/third_party/xgem}
+export GEM4XE MTOOLS_SKIP_CHECK=1 PATH=$SDK/bin:$PATH
+[ -d "$SDK/build" ] && [ -f "$XGEM/dist/PC/XGEM/XGEM.PRG" ] && [ -f "$GEM4XE/src/apps/cpanel.c" ] || { echo "SKIP cpanel: no SDK, XGEM or gem4xe"; exit 0; }
+apps/cpanel/build.sh > build/cpanel.txt 2>&1 || { echo "FAIL cpanel builds: build/cpanel.txt"; exit 1; }
+D=build/test-cpanel; rm -rf $D; mkdir -p $D/root/XGEM $D/root/CPX $D/app
+cp "$XGEM"/dist/PC/XGEM/*.{PRG,APP} $D/root/XGEM/; cp build/cpanel/CPANEL.* $D/root/; cp build/cpanel/CPX/SOUND.CPX $D/root/CPX/
+printf '%s\r\n' 'shell=C:\XGEM\XDESK.APP' 'desktops=all' 'workspace=8192,,,Main,tos4' 'run=1,C:\APP\OPEN.PRG' 'run=1,C:\CPANEL.ACC' > $D/root/XGEM/XGEM.CNF
+i386-tos-gcc -O2 -w -o $D/app/OPEN.PRG tests/cpanel/open.c -lgem > /dev/null || exit 1
+[ -w /dev/kvm ] && export MACHINE=pc,accel=kvm
+export CORNER=low DEPTH=16 BOOT="mint xgem" WAIT=12
+fails=0
+say() { if [ "$1" = 0 ]; then echo "PASS cpanel $2"; else echo "FAIL cpanel $2"; fails=$((fails + 1)); fi; }
+ACC=$D/root WAV=$PWD/$D/s.wav timeout 200 python3 tests/gem68.py cpanel1 $D/app NONE.PRG wait:6 move:330,202 click:2 wait:3 move:223,343 click wait:2 \
+	move:374,224 drag:330,224 wait:1 move:223,343 click wait:2 move:283,343 click wait:2 shot:a > /dev/null 2>&1
+mcopy -o -i build/test-m68k/gem/cpanel1.img@@1048576 ::CPX/SOUND.CFG $D/root/CPX/SOUND.CFG 2>/dev/null
+[ "$(head -c 6 $D/root/CPX/SOUND.CFG 2>/dev/null | xxd -p)" = 016432646464 ]; say $? "a slider is pulled, and saved"
+python3 - $D/s.wav <<'PY'
+import struct, sys
+import numpy as np
+b = open(sys.argv[1], "rb").read(); r = struct.unpack("<I", b[24:28])[0]
+a = np.abs(np.frombuffer(b[44:44 + (len(b) - 44) // 4 * 4], "<i2").reshape(-1, 2)[:, 0].astype(int)); w = r // 20
+m = a[:len(a) // w * w].reshape(-1, w).max(1); t, s = [], None
+for i, v in enumerate(list(m) + [0]):
+    if v > 60 and s is None: s = i
+    if v <= 60 and s is not None:
+        if i - s > 2: t.append(m[s:i].max())
+        s = None
+print("    loudest:", *t); sys.exit(not (len(t) >= 2 and abs(t[-1] / t[-2] - .25) < .02))
+PY
+say $? "at a half the tone is a quarter as strong"
+ACC=$D/root timeout 200 python3 tests/gem68.py cpanel2 $D/app NONE.PRG wait:6 move:330,202 click:2 wait:3 move:283,343 wait:1 shot:a > /dev/null 2>&1
+python3 - <<'PY'
+import sys
+from PIL import Image
+a, b = (Image.open("build/test-m68k/gem/cpanel%d-a.png" % n).convert("RGB").crop((195, 165, 445, 330)) for n in (1, 2))
+sys.exit(a.tobytes() != b.tobytes())
+PY
+say $? "after a restart it is as it was"
+
+cp build/cpanel/CPX/NETWORK.CPX $D/root/CPX/; rm -f $D/root/CPX/SOUND.*
+i386-tos-gcc -O2 -w -o $D/app/CLOCK.PRG tests/cpanel/clock.c -lgem > /dev/null || exit 1
+port=$((20000 + $$ % 20000)); python3 tests/cpanel/lan.py $port $((port + 1)) $D/lan.txt & lan=$!; trap 'kill $lan 2>/dev/null' EXIT
+export NET=e1000 NETDEV="dgram,local.type=inet,local.host=127.0.0.1,local.port=$((port + 1)),remote.type=inet,remote.host=127.0.0.1,remote.port=$port" BOOT="mint xgem net"
+less=$(printf 'click %.0s' {1..14})     # to UTC -7:00
+back=$(printf 'key:backspace %.0s' {1..12})
+ACC=$D/root timeout 200 python3 tests/gem68.py cpanel3 $D/app NONE.PRG wait:6 move:330,202 click:2 wait:3 shot:a move:367,223 click wait:1 key:backspace key:backspace \
+	type:77 move:285,345 click wait:3 move:395,168 click wait:2 $back type:time.test move:365,191 click move:271,235 $less move:349,256 click \
+	move:285,345 click wait:5 shot:b > /dev/null 2>&1
+mcopy -o -i build/test-m68k/gem/cpanel3.img@@1048576 ::CPX/NETWORK.CFG $D/root/CPX/NETWORK.CFG 2>/dev/null
+[ "$(head -c 33 $D/root/CPX/NETWORK.CFG 2>/dev/null | xxd -p -c 99)" = 01000000c0a84d4dffffff00c0a84d01c0a84d010103f20174696d652e74657374 ]
+say $? "an address is typed, the clock switched on, and both saved"
+grep -q '^time 192.168.77.77' $D/lan.txt; say $? "the time server is asked, from the new address"
+sed -i 's/OPEN.PRG/CLOCK.PRG/; $!b' $D/root/XGEM/XGEM.CNF; cp $D/app/CLOCK.PRG $D/root/; sed -i 's/C:.APP.CLOCK/C:\\CLOCK/' $D/root/XGEM/XGEM.CNF
+ACC=$D/root timeout 200 python3 tests/gem68.py cpanel4 $D/app NONE.PRG wait:16 shot:a > /dev/null 2>&1
+got=$(mtype -i build/test-m68k/gem/cpanel4.img@@1048576 ::CLOCK.LOG 2>/dev/null | tr -d '\r'); echo "    $got"
+[ "$got" = "192.168.77.77 fixed 1 state 3 2026-07-04 12:00 gemdos same" ]; say $? "after a restart both are there: noon in Denver, in summer"
+exit $((fails > 0))

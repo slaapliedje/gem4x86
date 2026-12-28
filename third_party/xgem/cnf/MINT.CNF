@@ -1,0 +1,3 @@
+# Add to (or replace the GEM= line in) C:\MINT\MINT.CNF or C:\MULTITOS\MINT.CNF
+# so MiNT starts XGEM instead of the MultiTOS AES:
+GEM=C:\XGEM\XGEM.PRG

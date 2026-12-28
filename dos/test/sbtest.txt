@@ -1,0 +1,4 @@
+AdLib 1, DSP aa, version 2.01 or more, BLASTER set
+one block: 1 interrupt
+blocks: 4 to 6
+count reads back below the start: 1

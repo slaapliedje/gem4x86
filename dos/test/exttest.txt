@@ -1,0 +1,12 @@
+int is 4 bytes
+4 MB hold 1048576 longs
+low memory 1
+real-mode call 1, close 1, delete 0
+own interrupt 42, called 1
+timer 9 ticks
+popfd: 11, the timer goes on 1
+BIOS data 80 columns
+screen memory 77
+flat: base 0
+float 3.14159
+environment

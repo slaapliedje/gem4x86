@@ -1,0 +1,145 @@
+# XGEM.CNF - read from the folder XGEM.PRG was started from,
+# then C:\XGEM\XGEM.CNF, then the current directory.
+
+# Desktop program
+shell=C:\XGEM\XDESK.APP
+
+# Where the desktop runs:
+#   first = only on workspace 1 (saves ~70K per extra workspace).  Other
+#           workspaces get "XGEM" and "Workspace" menus (and a Start Program... entry in
+#           every program's Desk menu) that opens a file selector there;
+#           XDesk's File > Start Program... starts programs on any workspace.
+#   all   = a separate XDesk on every workspace
+desktops=first
+
+# Helper used by Start Program... on workspaces without a desktop
+# (default: LAUNCH.PRG next to XGEM.PRG)
+# launcher=C:\XGEM\LAUNCH.PRG
+
+# TOS/TTP programs launched from the desktop run inside this console
+# (MSTerm from the MSHELL project); comment out to run them bare.
+tosrun=C:\MSHELL\MSTERM.PRG
+
+# Search path for shel_find/rsrc_load, ';' separated
+path=C:\;C:\XGEM\;C:\MSHELL\BIN\
+
+clipboard=C:\CLIPBRD
+
+# BLiTTER: on = use it when present, off = software rendering only
+# (output is identical either way; toggle live from XDesk Options menu)
+blitter=on
+
+#@ste # STe DMA sound chimes (falls back to the YM bell on a plain ST)
+#@tt # DMA sound chimes
+#@falcon # DMA sound chimes
+sound=on
+
+#@ste # Mega STe: 16 to run at 16 MHz with the cache on, 8 to leave it alone
+#@ste cpu=16
+#@ste
+# double-click time in milliseconds
+dclick=250
+
+# Workspaces created at boot:
+#   workspace=<mode>[,width,height][,name][,theme]
+# The workspace popup (click the workspace name at the right of the menu
+# bar) lists every mode this machine and monitor can show.
+#@ste # Colour monitors: low (320x200x16), med (640x200x4) and medmono (640x200,
+#@ste #                  2 colours: GEM sees one plane, shown in medium res).
+#@ste # Mono monitors:   high (640x400x2).
+#@ste # On an STe a workspace may be larger than the screen; the display pans
+#@ste # with the mouse using the STe hardware scroll registers.
+#@ste workspace=med,,,Main
+#@tt # TT colour monitor: low, med, medmono, high (the ST modes),
+#@tt #   ttmed (640x480, 16 colours), ttlow (320x480, 256 colours)
+#@tt # TT mono monitor:   tthigh (1280x960, 2 colours)
+#@tt # A mode the monitor cannot show falls back to the one the TT booted in.
+#@tt workspace=ttmed,,,Main
+#@falcon # Any mode as WIDTHxHEIGHTxCOLOURS, for the monitor connected:
+#@falcon #   VGA:     640x480x2/4/16/256, 640x240x.., 320x480x4/16/256/tc,
+#@falcon #            320x240x4/16/256/tc
+#@falcon #   RGB/TV:  640x200x2/4/16/256/tc, 640x400x.. (interlaced),
+#@falcon #            320x200x4/16/256/tc, 320x400x..
+#@falcon # (tc = true colour, 65536 colours).  low/med/medmono/high give the ST
+#@falcon # compatible modes; falcon:0x... any VsetMode() code.  RGB/TV also have
+#@falcon # overscan modes (384/768 wide, 240/480 lines): 768x480x16 and so on.
+#@falcon # A mode the monitor cannot show falls back to the one the Falcon booted in.
+#@falcon workspace=640x480x16,,,Main
+# More workspaces can be listed here, but each one costs memory at boot
+# (its screen plus its own copy of XDesk, roughly 100K) - it is usually
+# better to create them when needed from the workspace popup.
+#@ste # workspace=low,,,Colour,amiga20
+#@ste # workspace=med,640,400,Large
+#@ste # workspace=medmono,,,Text,tos2
+#@tt # workspace=ttlow,,,Paint,amiga20
+#@tt # workspace=high,,,Text,tos2
+#@falcon # workspace=320x240x256,,,Paint,amiga20
+#@falcon # workspace=640x480x2,,,Text,tos2
+
+# Theme for new workspaces (each workspace can change it from the popup on
+# its name in the menu bar): tos4, tos2, magic, amiga13, amiga20
+theme=tos4
+
+# GDOS bitmap fonts made available through vst_load_fonts
+# font=C:\GEMSYS\SWISS10.FNT
+
+# Start programs at boot: run=<workspace number>,<path>
+# run=2,C:\FPAINT\FPAINT.PRG
+
+# Grow/shrink outline animation when windows open and close and for
+# graf_growbox/graf_shrinkbox/graf_movebox (on/off)
+animate=on
+
+# Dragging windows by the title bar: outline = a moving outline (TOS),
+# opaque = the window itself moves with its contents
+# (XGEMPREF.APP changes this and the next settings and saves them here)
+windrag=outline
+
+#@ste # Amiga-style draggable screens: drag a menu bar down to uncover the
+#@ste # screens behind it (STe; on/off)
+#@ste screendrag=on
+
+# Iconify gadget: all   = on every titled window (the AES iconifies programs
+#                         that don't support it themselves)
+#                 aware = only for programs that ask for it (AES 4.1 SMALLER)
+#                 off
+iconify=all
+
+# Amiga-style depth gadget in the title bar: brings a covered window to the
+# front, sends a window that is already in front to the back (on/off)
+depth=on
+
+# TOS 4 style 3D dialogs on workspaces with 16 colours or more:
+#   all     = also give older programs' dialogs the 3D look
+#   flagged = only objects with AES 4 3D flags
+#   off
+dialogs3d=all
+
+# Desktop wallpaper from uncompressed Degas pictures (.PI1 .PI2 .PI3), any
+# format on any workspace (scaled to fit): wallpaper=<workspace>,<path>
+# wallpaper=1,C:\XGEM\WALL\SUNSET.PI2
+# wallpaper=2,C:\XGEM\WALL\SPACE.PI1
+#
+# image  = load the picture's colours, remapped so pen 0 stays white and
+#          pen 1 black (legible text) and pens 8/9 stay grey (frames)
+# system = keep the workspace palette, map the picture to its nearest pens
+wallpaper_palette=image
+
+# Shared AES memory in KB (alerts, file selector, internal tables).
+# 64 is plenty for normal use; raise it only for many programs at once.
+aesheap=64
+
+# VDI workstations shared by all programs (32..1024, 220 bytes each).
+# Every GEM program opens one or more; handles left open by programs that
+# exit or crash without closing them are reclaimed automatically.
+vdihandles=256
+
+# Background priority: programs on workspaces that are not on screen run
+# this many MiNT priority steps lower (0..20, 0 or off = disabled), so the
+# workspace you are using stays responsive.  Restored when you switch back.
+bgnice=6
+
+# Diagnostic event log (keys, clicks, workspace switches, menu picks)
+# written to XGEM.LOG next to this file
+log=off
+# (log=on also writes a start-up trace with free memory at each step)

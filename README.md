@@ -1,0 +1,51 @@
+# gem4x86
+
+GEM as the operating system of a PC. It starts straight on the hardware, with no DOS, Windows or Linux underneath, and runs
+its own programs, many Atari ST programs and many DOS programs side by side. Its smallest PC is a 386.
+
+![A web browser on the GEM desktop of a real AMD K6](docs/pictures/k6-manx.png)
+
+*The Manx browser on a real AMD K6 with a Voodoo3.*
+
+It is young: expect faults, and do not try it on a disk whose contents you need.
+
+## What it does
+
+- **Its own kernel,** with memory protection, multitasking, FAT16 and FAT32, CDs, and TCP/IP
+- **Drivers** for IDE and SATA disks, floppies, USB keyboards, mice and sticks, VESA graphics, a few 3dfx cards, sound cards from
+  the Sound Blaster to Intel HDA, and common Ethernet cards
+- **The GEM desktop** in up to 16 or 32 bits of colour, with several screens that can be dragged down as on an Amiga
+- **A control panel** with modules for sound, network, clock and 22 keyboard layouts
+
+| Programs | How |
+|---|---|
+| Written for gem4x86 | Compiled with the [SDK](https://github.com/slaapliedje/tosx86-sdk) |
+| Many for the Atari ST | Their 68000 code is emulated, their system calls are answered by the PC's own code |
+| Many for DOS | Straight on the processor. Doom runs, with sound |
+
+## Trying it
+
+You need clang, lld, llvm, GNU make, Python 3 with Pillow, mtools, QEMU, and the [SDK](https://github.com/slaapliedje/tosx86-sdk)
+built beside this directory (or `TOSX86_SDK=/its/path`). Then:
+
+    make
+    make run
+
+On a real PC it is started by GRUB: [docs/install.md](docs/install.md).
+
+## Credits
+
+**The desktop is [XGEM](https://github.com/FrankBRetro/xgem) by Francis C "Frank" Bullen.** He wrote its AES, its VDI and its
+desktop for the Atari ST, STE, TT and Falcon. Without his work gem4x86 would have no GEM. What we fix in it is offered back to him.
+
+It also stands on [EmuTOS](https://emutos.sourceforge.io/) (the fonts, and the answer to many a question about how a call behaves),
+[Musashi](https://github.com/kstenerud/Musashi) by Karl Stenerud (the 68000), [lwIP](https://savannah.nongnu.org/projects/lwip/)
+(the network), [MiNTLib](https://github.com/freemint/mintlib) and [gemlib](https://github.com/freemint/gemlib) (the libraries of its
+programs) and [xkeyboard-config](https://www.freedesktop.org/wiki/Software/XKeyboardConfig/) (the keyboard layouts).
+
+Much of the code was written with Claude Code.
+
+## Licence
+
+GPL, version 2 or later. The parts and their own licences are in [LICENSES.md](LICENSES.md). No code of Atari's is in it.
+Atari, ST and Falcon are names of their owners, who have nothing to do with this project.

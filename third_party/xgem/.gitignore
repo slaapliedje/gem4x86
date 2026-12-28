@@ -1,0 +1,10 @@
+# build output (dist/ is committed: ready-to-install binaries)
+build/
+*.o
+.DS_Store
+*.bak-*
+backup-*/
+# Workbench screenshots used for comparison - not ours to publish
+docs/amiga13_vs_wb13.png
+docs/amiga20_vs_wb21.png
+dist/PC/

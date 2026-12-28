@@ -1,0 +1,2 @@
+lwIP 2.2.1 (https://github.com/lwip-tcpip/lwip, tag STABLE-2_2_1_RELEASE), the parts gem4x86 uses, unchanged.
+Its settings are in arch/pc/net/lwip/. Licence: COPYING (BSD).
