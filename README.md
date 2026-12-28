@@ -7,6 +7,11 @@ its own programs, many Atari ST and DOS programs, and the first Windows programs
 
 *The Manx browser on a real AMD K6 with a Voodoo3.*
 
+![Unreal Tournament in a window of the GEM desktop](docs/pictures/k6-unreal-tournament.png)
+
+*New in 0.2: the first Windows programs. Unreal Tournament on the same PC, here in a window; full screen it uses the Voodoo3.
+(Unreal Tournament is a trademark of Epic Games, who have nothing to do with this project.)*
+
 It is young: expect faults, and do not try it on a disk whose contents you need.
 
 ## What it does
