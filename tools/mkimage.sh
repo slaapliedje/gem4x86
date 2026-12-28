@@ -14,4 +14,6 @@ mcopy -s -o -i "$fs" build/cpanel/CPANEL.ACC build/cpanel/CPANEL.RSC build/cpane
 mmd -i "$fs" ::TOOLS
 mcopy -o -i "$fs" build/cdimage/CDIMAGE.PRG build/gotek/GOTEK.APP ::TOOLS
 mcopy -o -i "$fs" COPYING ::COPYING.TXT
+sed 's/$/\r/' LICENSES.md > build/LICENSES.TXT
+mcopy -o -i "$fs" build/LICENSES.TXT ::
 python3 tools/mkboot.py "$img" build/pc/tos.elf "gem net report fb=${FB:-800x600x16}"
