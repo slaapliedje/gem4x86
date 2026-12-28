@@ -13,6 +13,11 @@
 # libraries, built, in ../tosx86-sdk or where TOSX86_SDK says.
 
 export TOSX86_SDK ?= $(abspath ../tosx86-sdk)
+ifneq ($(MAKECMDGOALS),clean)
+ifneq ($(words $(wildcard $(TOSX86_SDK)/build/i386/libgem.a $(TOSX86_SDK)/mintlib/include $(TOSX86_SDK)/gemlib/SRCFILES)),3)
+$(error No SDK with its two libraries in $(TOSX86_SDK): get and build https://github.com/slaapliedje/tosx86-sdk there, or say where it is with TOSX86_SDK=...)
+endif
+endif
 
 .DEFAULT_GOAL := all
 .SECONDEXPANSION:
