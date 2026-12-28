@@ -13,8 +13,8 @@ It is young: expect faults, and do not try it on a disk whose contents you need.
 
 - **Its own kernel,** with memory protection, multitasking, FAT16 and FAT32, CDs, and TCP/IP
 - **Drivers** for IDE and SATA disks, floppies, USB keyboards, mice and sticks, VESA graphics, a few 3dfx cards, sound cards from
-  the Sound Blaster to Intel HDA, and common Ethernet cards
-- **The GEM desktop** in up to 16 or 32 bits of colour, with several screens that can be dragged down as on an Amiga
+  the Sound Blaster to Intel HDA, and common Ethernet cards ([list](docs/hardware.md))
+- **The GEM desktop** in 16 or 32 bits of colour, with several screens that can be dragged down as on an Amiga
 - **A control panel** with modules for sound, network, clock and 22 keyboard layouts
 
 | Programs | How |
@@ -32,6 +32,11 @@ built beside this directory (or `TOSX86_SDK=/its/path`). Then:
     make run
 
 On a real PC it is started by GRUB: [docs/install.md](docs/install.md).
+
+## Your hardware
+
+What it knows, and on what it has been tried: [docs/hardware.md](docs/hardware.md). Something is missing? A driver is a small C
+file, and many can be written with nothing but an emulator: [docs/drivers.md](docs/drivers.md).
 
 ## Credits
 

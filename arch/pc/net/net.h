@@ -27,6 +27,7 @@ struct netcard *rtl8139_probe(const struct pcidev *d);
 struct netcard *rtl8169_probe(const struct pcidev *d);
 struct netcard *nforce_probe(const struct pcidev *d);
 struct netcard *pcnet_probe(const struct pcidev *d);
+struct netcard *tulip_probe(const struct pcidev *d);
 struct netcard *el3_probe(const struct pcidev *d);
 struct netcard *el3_isa(void);
 struct netcard *ne2k_probe(const struct pcidev *d);     /* NULL: on the ISA bus */

@@ -368,7 +368,7 @@ extern char remote_key[];               /* pc.c takes it off the command line */
 void net_init(void)
 {
 	static struct netcard *(*const probes[])(const struct pcidev *) = {
-		e1000_probe, e100_probe, rtl8139_probe, rtl8169_probe, nforce_probe, pcnet_probe, el3_probe, ne2k_probe };
+		e1000_probe, e100_probe, rtl8139_probe, rtl8169_probe, nforce_probe, pcnet_probe, tulip_probe, el3_probe, ne2k_probe };
 	char adr[20];
 	const char *addr = cmdline_value("ip", adr, sizeof adr);
 	if (!remote_key[0] && !cmdline_has("net"))

@@ -20,3 +20,6 @@ Linked into the programs, from the [SDK](https://github.com/slaapliedje/tosx86-s
 |---|---|
 | [MiNTLib](https://github.com/slaapliedje/mintlib/tree/x86), the C library | by file: LGPL, MiNTLib licence, BSD, public domain. **gem4x86's programs use the MiNTLib.** |
 | [gemlib](https://github.com/slaapliedje/gemlib/tree/x86), the GEM bindings | public domain |
+
+On the disk image (`make image`) there is also **[GRUB](https://www.gnu.org/software/grub/)**, which starts the kernel: a program of
+its own, under the GPL version 3 or later. Its source, in the version used, goes with each release that has an image.
