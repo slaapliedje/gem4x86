@@ -710,7 +710,11 @@ W static u32 VirtualFree(u32 at, u32 n, u32 how)
 }
 W static void GlobalMemoryStatus(u32 *m)
 {
-	u32 fr = (u32)Mxalloc(-1L, 3);
+	/* Half of what is free, and no more than a good PC of 1998 had: games take a share of what they hear of for their
+	 * caches, some nearly all (Myth II), and ask for more later, which Windows then found on the disk. */
+	u32 fr = (u32)Mxalloc(-1L, 3) / 2;
+	if (fr > 128u << 20)
+		fr = 128u << 20;
 	m[1] = 25;
 	m[2] = 64u << 20;
 	if (fr > m[2])

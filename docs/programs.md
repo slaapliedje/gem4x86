@@ -16,7 +16,7 @@ need. No Direct3D: 3D graphics are 3dfx's, or drawn by the game itself. No netwo
 | Unreal Tournament, version 400 | AMD K6-III+ with a Voodoo 3 | Installs from its original CD, with the disc's own copy protection left as it is, and plays: 3dfx graphics, sound, mouse and keyboard. About 20 pictures a second in the intro, 25 to 30 in a match |
 | Unreal Tournament, version 436 | the same | Epic's patch installs over it, and plays, without the CD |
 | Myth: The Fallen Lords | the same | Installs from its original CD and plays its tutorial, with 3dfx graphics and sound, 27 pictures a second. Nothing beyond the tutorial has been tried |
-| Myth II: Soulblighter | emulator only | Installs from its original CD (InstallShield 5) and starts its tutorial, drawn by the game itself. Not tried on a 3dfx card |
+| Myth II: Soulblighter, version 1.3 | the same | Installs from its original CD ("Large"), with 3dfx graphics at 640 x 480, 800 x 600 and 1024 x 768, and sound. It starts with software graphics: choose the Voodoo 3 in its Preferences. Only looked around in, not played through. In an emulator it starts with 128 MB |
 
 Not tried or not there: multiplayer, other Windows games. Ctrl+Alt+Del ends a game that has the whole screen.
 

@@ -194,7 +194,12 @@ static void flush(void)
 static void new_surface(struct wnd *w)
 {
 	struct rect c = client(w);
-	int cx = c.r < 1 ? 1 : c.r, cy = c.b < 1 ? 1 : c.b, row = (cx + 15) & ~15;      /* the VDI wants whole words of 16 */
+	int cx = c.r < 1 ? 1 : c.r, cy = c.b < 1 ? 1 : c.b, row;
+	/* Some games make a window of 8192 x 8192 to catch the mouse with: that would be 128 MB */
+	gem_start();
+	if (cx > 2 * screen_w) cx = 2 * screen_w;
+	if (cy > 2 * screen_h) cy = 2 * screen_h;
+	row = (cx + 15) & ~15;                  /* the VDI wants whole words of 16 */
 	if (!w->s)
 		w->s = calloc(1, sizeof *w->s);
 	if (w->s->w == row && w->s->h == cy)
@@ -488,6 +493,7 @@ HANDLE make_wnd(u32 ex, const char *cn, const char *text, u32 style, int x, int 
 	w->h = 0x100 + 4 * (u32)i;
 	w->c = c;
 	w->proc = c->proc;
+	if (!strcasecmp(c->name, "COMBOBOX")) style &= ~WS_VSCROLL;     /* that is for its list */
 	w->style = style & ~WS_VISIBLE;
 	w->ex = ex;
 	w->inst = inst;
@@ -1902,6 +1908,12 @@ static void od_fill(u32 h)
 	if (strlen(line) > 3) line[strlen(line) - 1] = 0;
 	SetWindowTextA(GetDlgItem(h, 1088), line);
 }
+/* What Windows tells the hook besides: another folder or drive was chosen, so that it can show the path itself; and
+ * OK was clicked, where anything but 0 means that the window stays. */
+static u32 od_tell(u32 h, const char *what, u32 wp, u32 lp)
+{
+	return callw(r32(od + 68), 4, h, RegisterWindowMessageA(what), wp, lp);
+}
 W static u32 od_proc(u32 h, u32 msg, u32 wp, u32 lp)
 {
 	if (msg == 0x110) od = (u8 *)lp, od_fill(h);
@@ -1940,12 +1952,14 @@ W static u32 od_proc(u32 h, u32 msg, u32 wp, u32 lp)
 			strcat(od_path, "\\");
 		}
 		od_fill(h);
+		(void)od_tell(h, "commdlg_LBSelChangedNotify", 1121, (u32)i);
 		return 1;
 	}
 	if (id == 1137 && code == 1) {
 		SendMessageA(lp, 0x148, SendMessageA(lp, 0x147, 0, 0), (u32)line);
 		sprintf(od_path, "%c:\\", toupper(line[0]));
 		od_fill(h);
+		(void)od_tell(h, "commdlg_LBSelChangedNotify", 1137, 0);
 		return 1;
 	}
 	if (id == 2 && code < 2) { EndDialog(h, 0); return 1; }
@@ -1954,6 +1968,7 @@ W static u32 od_proc(u32 h, u32 msg, u32 wp, u32 lp)
 		GetWindowTextA(GetDlgItem(h, 1152), name, sizeof name);
 		if (!name[0] || !file || strlen(name) + strlen(od_path) >= r32(od + 32)) return 1;
 		sprintf(file, "%s%s", strchr(name, ':') ? "" : od_path, name);
+		if (od_tell(h, "commdlg_FileNameOK", 0, (u32)od)) return 1;
 		EndDialog(h, 1);
 		return 1;
 	}
