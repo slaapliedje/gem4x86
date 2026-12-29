@@ -93,6 +93,26 @@ static void turn(void)                          /* what is due */
 		say(0x3BD, (u32)h);
 	}
 }
+/* The same ring for DirectSound, which mixes by itself (dx.c) */
+int sound_open(u32 rate, u8 **ring, u32 *size)
+{
+	if (wo.open) return 0;
+	if (!wo.ring) {
+		long p = Mxalloc((long)RING, 3);
+		if (p <= 0) return 0;
+		wo.ring = (u8 *)p;
+	}
+	if (trap_14_w(128) != 1) return 0;
+	memset(wo.ring, 0, RING);
+	(void)trap_14_wllll(139, 0L, 8L, 0x100L, (long)rate);
+	(void)trap_14_wl(132, 1L);
+	play(wo.ring, RING);
+	*ring = wo.ring, *size = RING;
+	wo.open = -1;
+	return 1;
+}
+u32 sound_at(void) { u32 b[4] = { 0 }; (void)trap_14_wl(141, (long)b); return b[0] - (u32)wo.ring; }
+void sound_close(void) { if (wo.open == -1) (void)trap_14_wl(136, 0L), (void)trap_14_w(129), wo.open = 0; }
 W static u32 wave_run(u32 n) { while (wo.open == (int)n) { turn(); busy(); u32 t = ticks(); while (ticks() - t < 10) relax(5); } return 0; }
 
 W static u32 waveOutOpen(u32 *h, u32 dev, const u8 *fmt, u32 fn, u32 inst, u32 how)

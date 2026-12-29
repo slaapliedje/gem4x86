@@ -72,6 +72,7 @@ static LONG get(ULONG b)
 
 static ULONG clamp(ULONG len) { return (len + 2047) / 2048; }
 
+static char volume[33];                         /* the disc's name */
 static LONG mount(void)
 {
 	ULONG start = 0, size = 0;
@@ -106,6 +107,16 @@ static LONG mount(void)
 	if (blocks < 32 || blocks > 0x0FFFFF00)
 		return EDRVNR;
 	fatsz = ((blocks + 2) * 4 + 511) / 512;
+	int l = 0;
+	for (int i = 0; i < 32; i++) {
+		UBYTE c = joliet ? (i & 1 || block[40 + i] ? 0 : block[41 + i]) : block[40 + i];
+		if (joliet && i & 1)
+			continue;
+		volume[l++] = (char)(c < 32 ? joliet && c == 0 ? ' ' : '_' : c);
+	}
+	while (l && volume[l - 1] == ' ')
+		l--;
+	volume[l] = 0;
 	root = le32(block + 156 + 2);
 	ULONG len = clamp(le32(block + 156 + 10));
 	if (root >= blocks || !len || len > blocks - root)
@@ -221,7 +232,8 @@ bool cdfs_longname(ULONG s, UWORD off, char *to)
 			if (to[i] == '.')
 				dot = i;
 		}
-		return !(plain && (dot < 0 ? l <= 8 : dot <= 8 && l - dot <= 4));
+		/* (one that begins with a dot is not what shorten() makes of it) */
+		return !(plain && (dot < 0 ? l <= 8 : dot > 0 && dot <= 8 && l - dot <= 4));
 	}
 	return false;
 }
@@ -247,6 +259,14 @@ static void convert(ULONG b, bool last)
 		if (r[25] & 0x84 || r[26] || r[27])     /* continued or interleaved, or for another system */
 			continue;
 		if (dots) {
+			if (b == root && n == 1 && !r[33] && volume[0]) {       /* the root has no "."; the name is there */
+				memset(e, ' ', 11);
+				for (int i = 0; i < 11 && volume[i]; i++)
+					e[i] = (UBYTE)(volume[i] >= 'a' && volume[i] <= 'z' ? volume[i] - 32 : volume[i]);
+				e[11] = 8;
+				put16(e + 24, 0x21);
+				continue;
+			}
 			if (b == root || (r[33] == 0 && n != 1))
 				continue;
 			memset(e, ' ', 11);
@@ -380,6 +400,7 @@ struct blkdev *cdfs_init(struct cdrom *c)
 }
 
 struct cdrom *cdfs_drive(void) { return cd; }
+const char *cdfs_volume(void) { return mounted || mount() == E_OK ? volume : NULL; }
 
 void cdfs_insert(struct cdrom *image)
 {

@@ -576,7 +576,8 @@ bool pc_memory(int n, uint64_t *base, uint64_t *len, ULONG *type)
 }
 
 void *net_memory, *snap_memory;
-extern char __kernel_end[];
+extern char __kernel_end[], __blobs[];
+extern unsigned long blob_move;         /* kernel/main.c */
 void mmu_window(ULONG end);
 
 /* The kernel's larger memory: behind its image, and behind the window at 4 MB
@@ -653,9 +654,18 @@ void arch_memory(void)
 	mmu_init(&t);                       /* takes its page tables off the top */
 	low_init();
 	bot = (bot + 0xFFFu) & ~0xFFFu;
-	if (bot <= VWIN && t >= 0x2000000u) {   /* 32 MB: enough to leave it out */
-		mmu_window(VWIN_END);
-		bot = VWIN_END;
+	/* The runners' programs are the kernel's end; behind the window they are not in its way */
+	ULONG blobs = (ULONG)(uintptr_t)__blobs, kend = ((ULONG)(uintptr_t)__kernel_end + 0xFFFu) & ~0xFFFu;
+	bool tail = bot == kend && blobs <= VWIN && kend <= VWIN_END;
+	if ((bot <= VWIN || tail) && t >= 0x2000000u) {         /* 32 MB: enough to leave it out */
+		/* (4 MB; 12 where there is plenty: some programs of the time are larger than 4) */
+		ULONG end = t >= 0x8000000u ? 0x1000000u : VWIN_END;
+		if (tail) {
+			memcpy((void *)(uintptr_t)end, __blobs, kend - blobs);
+			blob_move = end - blobs;
+		}
+		mmu_window(end);
+		bot = end + (tail ? kend - blobs : 0);
 	}
 	big_next = bot;
 	big_end = bot += BIG_MEMORY;

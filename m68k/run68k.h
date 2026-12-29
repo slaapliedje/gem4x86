@@ -58,7 +58,9 @@ extern struct sys sys;
 static inline u32 defstub(u32 v) { return v < 64 ? v : v < 80 ? 24 : 15; }
 #define DEFVEC(v) ((v) == 28 ? SYSADDR(vbl) : SYSADDR(stub[0]) + 4 * defstub(v))
 
-extern u8 low[LOWTOP];
+extern u8 *low;                        /* the ST's first memory */
+extern u32 low_size;                    /* LOWMIN, or LOWTOP for programs with an ST's screen */
+void low_grow(void);
 #define LOW_RUN     0x7F0       /* os_run and os_kbshift point here */
 #define LOW_KBSHIFT 0xE1B
 
@@ -137,6 +139,34 @@ int st_wanted(const char *path);
 void cookie_set(u32 id, u32 v);  /* bridge.c */
 
 int st_vdi(const short *c, const short *in, const short *p, u32 gc);     /* stvdi.c */
+
+/* arena.c: the program's memory below 16 MB */
+extern u32 ar_lo, ar_hi;
+int arena_init(void);
+#include <stdlib.h>
+void *own_malloc(size_t n);             /* malloc, remembered as the runner's */
+void *own_calloc(size_t k, size_t n);
+void *own_realloc(void *p, size_t n);
+#define malloc own_malloc
+#define calloc own_calloc
+#define realloc own_realloc
+extern int psg_shared;                  /* the kernel writes to the sound chip too */
+extern int low_due;                     /* the time has gone on: the clocks in low memory are old */
+int nested(void);                       /* does this program run in another one? */
+void ikbd_byte(u8 v);                   /* a command for the keyboard's chip */
+void keys_drop(void);
+extern u32 kbdv_at;                     /* Kbdvbase's table */
+#define KBDV(i) rl(kbdv_at + 4 * (u32)(i))
+extern u32 fsize;                       /* an exception's frame: 6 bytes on a 68000, 8 on the others */
+void g_mfree_all(u32 bp);               /* what the program with this basepage had */
+u32 host(u32 a);                        /* a pointer of the program's, for TOS and for us */
+u32 guest(u32 a);                       /* and back */
+const void *really_at(u32 a);             /* where others find what the program has at a */
+u32 untag(u32 a);
+long g_malloc(long n);
+long g_malloc_top(long n);
+long g_mfree(u32 p);
+long g_mshrink(u32 p, long n);
 
 /* hooks.c */
 extern u8 iop[0x8000];

@@ -492,6 +492,7 @@ void x86_fsbase(ulong base)             /* X_WINFS */
 extern _Bool arch_vmap_ok(ulong v, ulong n) __attribute__((weak));
 _Bool mp_owns(ulong a, ulong n);         /* memprot.c */
 long x86_vmap(ulong v, ulong p, ulong n);
+extern _Bool arch_in_window(unsigned long v) __attribute__((weak));
 long x86_vmap(ulong v, ulong p, ulong n)        /* X_VMAP */
 {
 	struct proc *me = curproc;
@@ -504,7 +505,7 @@ long x86_vmap(ulong v, ulong p, ulong n)        /* X_VMAP */
 	if (!arch_vmap_ok(v, n))
 		return -40;
 	if (!p) {                               /* the window's own memory: is it in use? */
-		if (v >= 0x800000)
+		if (!arch_in_window(v))
 			return -40;
 		for (struct proc *q = procs; q < &procs[NPROC]; q++)
 			for (int i = 0; q->state != P_FREE && q->state != P_ZOMBIE && i < q->nvmap; i++)

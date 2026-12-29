@@ -81,8 +81,13 @@ static void load(void)
 	}
 	if (f) fclose(f);
 	k = sub_key(&root, "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion", 1);
-	if (k && !value(k, "ProgramFilesDir", 0))
-		set_value(k, "ProgramFilesDir", 1, "C:\\Program Files", 17);
+	/* Where there is room, but C: once something was installed there */
+	struct val *v = k ? value(k, "ProgramFilesDir", 0) : NULL;
+	if (k && (!v || (v->size == 17 && !memcmp(v->data, "C:\\Program Files", 17))) && Fattrib("C:\\Program Files", 0, 0) < 0) {
+		char d[] = "C:\\Program Files";
+		d[0] = roomy_drive();
+		set_value(k, "ProgramFilesDir", 1, d, 17);
+	}
 }
 static void save_key(FILE *f, struct key *k, char *path)
 {
@@ -309,7 +314,46 @@ W static u32 no3(u32 a, u32 b, u32 c) { (void)a, (void)b, (void)c; return fail(1
 W static u32 no6(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) { (void)a, (void)b, (void)c, (void)d, (void)e, (void)f; return fail(120); }
 
 #define F(n) { #n, n }
+W static u32 RegQueryValueA(HANDLE h, const char *sub, char *to, s32 *size)       /* a key's own value */
+{
+	HANDLE k = h;
+	u32 type, r;
+	if (sub && *sub && (r = RegOpenKeyExA(h, sub, 0, 0x20019, &k)) != 0) return r;
+	r = RegQueryValueExA(k, NULL, NULL, &type, to, (u32 *)size);
+	if (r == 2 && size) { if (to && *size) *to = 0; *size = 1; r = 0; }
+	if (k != h) RegCloseKey(k);
+	return r;
+}
+W static u32 RegEnumKeyA(HANDLE h, u32 i, char *n, u32 room) { u32 s = room; return RegEnumKeyExA(h, i, n, &s, NULL, NULL, NULL, NULL); }
+W static u32 RegEnumValueA(HANDLE h, u32 i, char *n, u32 *room, u32 *r, u32 *type, u8 *d, u32 *size)
+{
+	struct key *k = key_of(h);
+	(void)r;
+	if (!k) return 6;
+	struct val *v = k->vals;
+	while (v && i) v = v->next, i--;
+	if (!v) return 259;
+	if (strlen(v->name) >= *room) return 234;
+	*room = (u32)strlen(strcpy(n, v->name));
+	if (type) *type = v->type;
+	if (size) {
+		if (d && *size < v->size) { *size = v->size; return 234; }
+		if (d) memcpy(d, v->data, v->size);
+		*size = v->size;
+	}
+	return 0;
+}
+W static u32 RegConnectRegistryA(const char *m, HANDLE h, HANDLE *to) { if (m && *m) return 53; *to = h; return 0; }
+/* Who is who, of Windows NT: Windows 98 has none of it either */
+W static u32 nt1(u32 a) { (void)a; return 0; }
+W static u32 nt2(u32 a, u32 b) { (void)a, (void)b; return fail(120); }
+W static u32 nt3(u32 a, u32 b, u32 c) { (void)a, (void)b, (void)c; return fail(120); }
+W static u32 nt4(u32 a, u32 b, u32 c, u32 d) { (void)a, (void)b, (void)c, (void)d; return fail(120); }
+W static u32 nt5(u32 a, u32 b, u32 c, u32 d, u32 e) { (void)a, (void)b, (void)c, (void)d, (void)e; return fail(120); }
+W static u32 nt11(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f, u32 g, u32 h, u32 i, u32 j, u32 k) { (void)a, (void)b, (void)c, (void)d, (void)e, (void)f, (void)g, (void)h, (void)i, (void)j, (void)k; return fail(120); }
 struct fn advapi32_fns[] = {
+	F(RegEnumKeyA), F(RegEnumValueA), F(RegConnectRegistryA), { "FreeSid", nt1 }, { "EqualSid", nt2 }, { "SetSecurityDescriptorOwner", nt3 }, { "OpenThreadToken", nt4 }, { "GetTokenInformation", nt5 }, { "AllocateAndInitializeSid", nt11 },
+	F(RegQueryValueA),
 	F(RegOpenKeyA), F(RegOpenKeyExA), F(RegCreateKeyExW), F(RegOpenKeyExW), F(RegSetValueExW), F(RegQueryValueExW), F(RegEnumKeyExA), F(RegCreateKeyA), F(RegCreateKeyExA), F(RegCloseKey), F(RegSetValueExA), F(RegQueryValueExA), F(RegDeleteValueA), F(RegDeleteKeyA),
 	F(RegQueryInfoKeyA), F(GetUserNameA), { "OpenProcessToken", no3 }, { "LookupPrivilegeValueA", no3 }, { "AdjustTokenPrivileges", no6 },
 };
@@ -325,7 +369,12 @@ W static u32 mm1(u32 a) { (void)a; return 0; }
 W static u32 bad2(u32 a, u32 b) { (void)a, (void)b; return 6; }         /* MMSYSERR_NODRIVER */
 W static u32 bad3(u32 a, u32 b, u32 c) { (void)a, (void)b, (void)c; return 6; }
 W static u32 mci4(u32 a, u32 b, u32 c, u32 d) { (void)a, (void)b, (void)c, (void)d; return 266; }       /* MCIERR_CANNOT_LOAD_DRIVER */
-struct fn winmm_fns[] = { F(timeGetTime), { "timeBeginPeriod", mm1 }, F(timeSetEvent), F(timeKillEvent), { "timeEndPeriod", mm1 }, { "joyGetNumDevs", mm0 }, { "joyGetPosEx", bad2 }, { "joyGetDevCapsA", bad3 },
+/* Little sounds of buttons: not yet */
+W static u32 PlaySoundA(const char *n, u32 inst, u32 how) { (void)n, (void)inst, (void)how; return 0; }
+W static u32 sndPlaySoundA(const char *n, u32 how) { (void)n, (void)how; return 0; }
+W static u32 mciGetErrorStringA(u32 e, char *to, u32 n) { snprintf(to, n, "MCI error %u", (unsigned)e); return 1; }
+W static u32 waveOutGetID(u32 h, u32 *id) { (void)h; *id = 0; return 0; }
+struct fn winmm_fns[] = { F(mciGetErrorStringA), F(waveOutGetID), F(sndPlaySoundA), F(PlaySoundA), { "midiOutGetNumDevs", mm0 }, F(timeGetTime), { "timeBeginPeriod", mm1 }, F(timeSetEvent), F(timeKillEvent), { "timeEndPeriod", mm1 }, { "joyGetNumDevs", mm0 }, { "joyGetPosEx", bad2 }, { "joyGetDevCapsA", bad3 },
 	{ "mixerGetNumDevs", mm0 }, { "auxGetNumDevs", mm0 }, { "auxSetVolume", bad2 }, { "auxGetDevCapsA", bad3 }, { "mciSendCommandA", mci4 }, { "mixerGetDevCapsA", bad3 },
 	{ "mixerGetLineInfoA", bad3 }, { "mixerSetControlDetails", bad3 }, { "mixerGetControlDetailsA", bad3 }, };
 
@@ -339,7 +388,16 @@ W static u32 CoCreateGuid(u32 *g)
 	g[0] = ticks() * 2654435761u, g[1] = 0x40000000 | (++n * 40503 & 0xFFF), g[2] = 0x80 | teb->pid << 16, g[3] = n ^ ticks();
 	return 0;
 }
-struct fn ole32_fns[] = { F(CoCreateInstance), F(CoCreateGuid), { "CoInitialize", ok1 }, { "CoUninitialize", zero0 } };
+W static u32 StringFromGUID2(const u8 *g, u16 *to, int room)
+{
+	char t[40];
+	if (room < 39) return 0;
+	sprintf(t, "{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", (unsigned)*(const u32 *)(const void *)g, *(const u16 *)(const void *)(g + 4), *(const u16 *)(const void *)(g + 6),
+		g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
+	for (int i = 0; i < 39; i++) to[i] = (u8)t[i];
+	return 39;
+}
+struct fn ole32_fns[] = { F(StringFromGUID2), { "OleInitialize", ok1 }, { "OleUninitialize", zero0 }, F(CoCreateInstance), F(CoCreateGuid), { "CoInitialize", ok1 }, { "CoUninitialize", zero0 } };
 
 /* A folder's number stands for its list of identifiers */
 W static u32 SHGetSpecialFolderLocation(HANDLE w, int id, u32 *pidl) { (void)w; *pidl = 0x10000u + (u32)id; return 0; }
@@ -363,10 +421,25 @@ W static u32 ShellExecuteA(HANDLE w, const char *op, const char *f, const char *
 	if (!f || (op && strcasecmp(op, "open"))) return 31;
 	const char *dot = strrchr(f, '.');
 	if (!dot || strchr(dot, '\\') || strcasecmp(dot, ".exe")) return 31;
-	return run_program(f, a, d && *d ? d : NULL) ? 33 : 2;
+	return run_program(f, a, d && *d ? d : NULL, NULL) ? 33 : 2;
 }
 W static u32 Shell_NotifyIconA(u32 op, void *d) { (void)op, (void)d; return 1; }
-struct fn shell32_fns[] = { F(SHGetSpecialFolderLocation), F(SHGetPathFromIDListA), F(ShellExecuteA), F(Shell_NotifyIconA) };
+W static u32 ShellExecuteExA(u32 *x)            /* SHELLEXECUTEINFO */
+{
+	const char *verb = (const char *)x[3], *f = (const char *)x[4];
+	u32 p = 0;
+	const char *dot = f ? strrchr(f, '.') : NULL;
+	note("win: ShellExecuteEx %s %s", f ? f : "", x[5] ? (const char *)x[5] : "");
+	if (!f || (verb && *verb && strcasecmp(verb, "open")) || !dot || strcasecmp(dot, ".exe")) return x[8] = 31, fail(1155);
+	if (!run_program(f, (const char *)x[5], x[6] ? (const char *)x[6] : NULL, x[1] & 0x40 ? &p : NULL)) return x[8] = 2, fail(2);
+	x[8] = 33;
+	if (x[1] & 0x40) x[14] = p;
+	return 1;
+}
+W static u32 SHGetMalloc(u32 *p) { *p = 0; return 0x80004005; }
+W static void SHChangeNotify(u32 a, u32 b, u32 c, u32 d) { (void)a, (void)b, (void)c, (void)d; }
+W static u32 SHAppBarMessage(u32 m, void *d) { (void)m, (void)d; return 0; }   /* there is no bar with tasks */
+struct fn shell32_fns[] = { F(SHAppBarMessage), F(ShellExecuteExA), F(SHGetMalloc), F(SHChangeNotify), F(SHGetSpecialFolderLocation), F(SHGetPathFromIDListA), F(ShellExecuteA), F(Shell_NotifyIconA) };
 struct fn comctl32_fns[] = { { "#17", zero0 }, { "InitCommonControls", zero0 }, { "InitCommonControlsEx", one1 } };
 /* IMM32: typing Chinese, Japanese and Korean, which there is not: no window has a context for it */
 W static u32 ImmAssociateContext(u32 w, u32 c) { (void)w, (void)c; return 0; }
@@ -374,6 +447,14 @@ W static u32 ImmGetContext(u32 w) { (void)w; return 0; }
 W static u32 ImmReleaseContext(u32 w, u32 c) { (void)w, (void)c; return 1; }
 W static u32 ImmGetOpenStatus(u32 c) { (void)c; return 0; }
 struct fn imm32_fns[4] = { F(ImmAssociateContext), F(ImmGetContext), F(ImmReleaseContext), F(ImmGetOpenStatus) };
-struct fn comdlg32_fns[] = { { "ChooseColorA", ok1 } };
+W u32 GetOpenFileNameA(u8 *o);
+W u32 GetSaveFileNameA(u8 *o);
+/* OLEAUT32: LoadTypeLib and RegisterTypeLib, by number: there are none */
+W static u32 no_typelib2(u32 a, u32 b) { (void)a, (void)b; return 0x80029C4A; }
+W static u32 no_typelib3(u32 a, u32 b, u32 c) { (void)a, (void)b, (void)c; return 0x80029C4A; }
+W static u32 EnumPortsA(void *n, u32 l, void *b, u32 cb, u32 *need, u32 *got) { (void)n, (void)l, (void)b, (void)cb; if (need) *need = 0; if (got) *got = 0; return 1; }
+struct fn winspool_fns[1] = { F(EnumPortsA) };
+struct fn oleaut32_fns[2] = { { "#161", no_typelib2 }, { "#163", no_typelib3 } };
+struct fn comdlg32_fns[] = { F(GetOpenFileNameA), F(GetSaveFileNameA), { "CommDlgExtendedError", zero0 }, { "ChooseColorA", ok1 } };
 const int others_n[5] = { sizeof winmm_fns / sizeof *winmm_fns, sizeof ole32_fns / sizeof *ole32_fns, sizeof shell32_fns / sizeof *shell32_fns,
 	sizeof comctl32_fns / sizeof *comctl32_fns, sizeof comdlg32_fns / sizeof *comdlg32_fns };

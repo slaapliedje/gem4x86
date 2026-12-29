@@ -14,7 +14,7 @@ build/gen/m68k/m68kops.c: build/gen/m68k/m68kops.h ;
 
 # $(1) i386 or x32
 define M68K_RULES
-M68K_OBJ_$(1) := $$(addprefix build/m68k/$(1)/,run68k.o bridge.o gem.o linea.o hooks.o stscreen.o stvdi.o card.o math.o fpu.o fonts.o m68kcpu.o m68kops.o softfloat.o)
+M68K_OBJ_$(1) := $$(addprefix build/m68k/$(1)/,run68k.o arena.o bridge.o gem.o linea.o hooks.o stscreen.o stvdi.o card.o math.o fpu.o fonts.o m68kcpu.o m68kops.o softfloat.o)
 build/m68k/$(1)/%.o: m68k/%.c build/gen/m68k/m68kops.h $(MINTLIB_GEN)
 	@mkdir -p $$(@D)
 	$$(CC) $$(call SDK_CFLAGS,$(1)) $(WARN) -Wno-sign-conversion -Wno-shadow $(M68K_DEFS) -fno-strict-aliasing -MMD -c $$< -o $$@

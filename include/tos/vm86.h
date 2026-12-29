@@ -69,7 +69,9 @@ enum {
  *
  * X_VMINPUT: 0 give the keyboard and mouse back, 1 take them, 2 the next
  * byte of the keyboard (set 1, as a PC's port 60h) or -1, 3 the mouse's
- * motion since the last time: buf[0] dx, buf[1] dy, buf[2] buttons (1 left, 2 right) */
+ * motion since the last time: buf[0] dx, buf[1] dy, buf[2] buttons (1 left, 2 right),
+ * 4 Ctrl+Alt+Del is to end us, also when we hang,
+ * 5 which keys are down now, without taking them: buf[0..3], a bit for each of the ST's scan codes */
 
 /* X_SCRLEND (XBIOS): (op, arg). A program that takes the whole screen says so,
  * whoever manages it (XGEM) keeps off it meanwhile. It comes back by itself when
@@ -102,5 +104,9 @@ enum {
  * (4, 0, address): its own faults come there, with struct regs' values from vec on below the stack (arch/pc/cpu.c) */
 #define X_WINPROC 0x5616
 #define X_WINFS   0x5613
+/* X_SCALE (XBIOS), for the ST's low resolution: (0): the address of a picture of 320 x 200, 16 bits a pixel and 640 bytes
+ * a line, in the card's memory, for the caller to write to, or 0. (1, screen, pitch, y, h): lines y to y+h-1 of it, twice
+ * as wide and as high, on the screen of 640 x 400 at that address; 1, or 0 having drawn nothing. */
+#define X_SCALE 0x5617
 
 #endif

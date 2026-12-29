@@ -45,7 +45,8 @@ int escape68(int opcode);
 #define M68K_FPU_EXTRA(op, dst, src, fpcr) m68k_fpu_extra(op, dst, src, fpcr)
 #define M68K_FPU_EXTRA_DECL int m68k_fpu_extra(unsigned, floatx80 *, const floatx80 *, unsigned)
 
-#define LOWTOP 0x10000u                 /* (TOS keeps its own data from 0x800 on: some programs look there, some put things there) */
+#define LOWTOP 0x100000u                /* below it: slow_read, slow_write. */
+#define LOWMIN 0x10000u                 /* (TOS keeps its own data from 0x800 on: some programs look there, some put things there) */
 extern unsigned int io_base;
 unsigned int slow_read(unsigned int a, int size);
 void slow_write(unsigned int a, unsigned int v, int size);

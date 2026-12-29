@@ -415,6 +415,15 @@ LONG cdimage_xbios(LONG op, const char *path)
 	switch (op) {
 	case 0:
 		return cd_letter(false) | (in ? 256 : 0);
+	case 3: {
+		if (at < sv.membot || at > sv.phystop - 33)
+			return EFILNF;
+		const char *name = cdfs_volume();
+		if (!name)
+			return EDRVNR;
+		memcpy((void *)(uintptr_t)at, name, strlen(name) + 1);
+		return (LONG)strlen(name);
+	}
 	case 1:
 		if (at < sv.membot || at > sv.phystop - sizeof p)
 			return EFILNF;

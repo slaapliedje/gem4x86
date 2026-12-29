@@ -9,8 +9,13 @@ its own programs, many Atari ST and DOS programs, and the first Windows programs
 
 ![Unreal Tournament in a window of the GEM desktop](docs/pictures/k6-unreal-tournament.png)
 
-*New in 0.2: the first Windows programs. Unreal Tournament on the same PC, here in a window; full screen it uses the Voodoo3.
+*Unreal Tournament on the same PC, here in a window; full screen it uses the Voodoo3.
 (Unreal Tournament is a trademark of Epic Games, who have nothing to do with this project.)*
+
+![Speedball for the Atari ST on the same PC](docs/pictures/k6-speedball.png)
+
+*New in 0.3: many Atari ST games. Speedball on the same PC, at the ST's full speed. (Its name belongs to its owner, who has nothing
+to do with this project.)*
 
 It is young: expect faults, and do not try it on a disk whose contents you need.
 
@@ -25,9 +30,9 @@ It is young: expect faults, and do not try it on a disk whose contents you need.
 | Programs | How |
 |---|---|
 | Written for gem4x86 | Compiled with the [SDK](https://github.com/slaapliedje/tosx86-sdk) |
-| Many for the Atari ST | Their 68000 code is emulated, their system calls are answered by the PC's own code |
+| Many for the Atari ST | Their 68000 code is emulated, their system calls are answered by the PC's own code. New in 0.3: many games too, with a joystick on the arrow keys ([how](docs/programs.md#atari-st-games)) |
 | Many for DOS | Straight on the processor. Doom runs, with sound |
-| The first ones for Windows 9x | Straight on the processor, with our own Windows functions. Unreal Tournament runs on a Voodoo 3 ([what else that needs](docs/programs.md#windows)) |
+| The first ones for Windows 9x | Straight on the processor, with our own Windows functions and a little DirectX. Unreal Tournament and Myth: The Fallen Lords run on a Voodoo 3 ([what else that needs](docs/programs.md#windows)) |
 
 What we have tried, and what does not run: [docs/programs.md](docs/programs.md).
 
@@ -35,7 +40,7 @@ What we have tried, and what does not run: [docs/programs.md](docs/programs.md).
 
 **The quick way:** the disk image from the [releases](https://github.com/slaapliedje/gem4x86/releases). In QEMU:
 
-    qemu-system-i386 -m 64 -rtc base=localtime -drive file=gem4x86-0.2.img,format=raw,if=ide \
+    qemu-system-i386 -m 64 -rtc base=localtime -drive file=gem4x86-0.3.img,format=raw,if=ide \
         -device intel-hda -device hda-output -netdev user,id=n -device rtl8139,netdev=n
 
 On a real PC: [docs/install.md](docs/install.md).

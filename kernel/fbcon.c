@@ -9,7 +9,7 @@
 
 struct fb fb;
 struct fb_accel fb_accel;
-ULONG fb_mem;
+ULONG fb_mem, fb_small;
 
 /* The ST/TT/Falcon default palette, registers 0-15 (0 white ... 15 black). */
 const UBYTE st_palette[16][3] = {

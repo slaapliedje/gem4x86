@@ -27,7 +27,9 @@ extern short _app;                      /* mintlib: 0 in an accessory */
 long _stksize = 128 * 1024L;
 
 struct sys sys __attribute__((aligned(16)));
-u8 low[LOWTOP] __attribute__((aligned(4)));
+static u8 low0[LOWMIN] __attribute__((aligned(4)));
+u8 *low = low0;
+u32 low_size = LOWMIN;
 unsigned int io_base = 0xFFFF8000u;
 u32 cur_bp;
 volatile u32 sig_pending;
@@ -60,8 +62,15 @@ static void low16(u32 a, u32 v)
 }
 
 /* The variables that change by themselves, before the program reads them. */
+int low_due = 1;
 static void low_refresh(u32 a)
 {
+	/* programs wait here for the next frame: pump says when to look again (in a hook it doesn't come) */
+	static u8 often;
+	if (a >= 0x45F && a < 0x4BE && !low_due && ++often & 31)
+		return;
+	if (a >= 0x45F && a < 0x4BE)
+		low_due = 0;
 	if (a + 3 >= 0x4BA && a < 0x4BE)
 		low32(0x4BA, (u32)Ssystem(S_GETLVAL, 0x4BA, 0));
 	else if (a + 3 >= 0x462 && a < 0x46A) {
@@ -73,6 +82,7 @@ static void low_refresh(u32 a)
 }
 
 /* A hardware register: hooks.c has some, at others it is a bus error. */
+static u32 io_bad;                      /* the register last looked for in vain */
 static int is_io(u32 a)
 {
 	return a >= 0xFFFF8000u || (io_base < 0xFFFF8000u && a >= 0x00FF8000u && a < 0x01000000u);
@@ -80,9 +90,11 @@ static int is_io(u32 a)
 
 unsigned int slow_read(unsigned int a, int size)
 {
-	if (a < LOWTOP) {
+	if (a >= LOWTOP && !is_io(a))
+		a = untag(a);
+	if (a < low_size) {
 		u8 *p = low + a;
-		if (a > LOWTOP - 4)
+		if (a > low_size - 4 && a + (u32)size > low_size)
 			return 0;
 		low_refresh(a);
 		return size == 1 ? *p : size == 2 ? __builtin_bswap16(((u16p *)p)->v)
@@ -90,7 +102,7 @@ unsigned int slow_read(unsigned int a, int size)
 	}
 	if (is_io(a)) {
 		if (!io_there(a))
-			m68k_pulse_bus_error(); /* does not return */
+			io_bad = a, m68k_pulse_bus_error(); /* does not return */
 		u32 v = 0;
 		for (int i = 0; i < size; i++)
 			v = v << 8 | io_read(a + (u32)i);
@@ -109,9 +121,11 @@ static long set_conterm(void)            /* Supexec */
 
 void slow_write(unsigned int a, unsigned int v, int size)
 {
+	if (a >= LOWTOP && !is_io(a))
+		a = untag(a);
 	u8 *p = (u8 *)a;
-	if (a < LOWTOP) {
-		if (a > LOWTOP - 4)
+	if (a < low_size) {
+		if (a > low_size - 4 && a + (u32)size > low_size)
 			return;
 		p = low + a;
 		if (a <= 0x484 && a + (u32)size > 0x484) {      /* conterm: the kernel's too */
@@ -120,7 +134,7 @@ void slow_write(unsigned int a, unsigned int v, int size)
 		}
 	} else if (is_io(a)) {
 		if (!io_there(a))
-			m68k_pulse_bus_error();
+			io_bad = a, m68k_pulse_bus_error();
 		for (int i = 0; i < size; i++)
 			io_write(a + (u32)i, v >> (8 * (size - 1 - i)) & 0xFF);
 		return;
@@ -145,8 +159,8 @@ static u32 be(const void *p)
 static u32 basepage(const char *tail, const char *env, long size, long *err)
 {
 	if (!size)
-		size = (long)Malloc(-1L);
-	char *b = size > 0x900 ? (char *)Malloc(size) : NULL;
+		size = g_malloc(-1L);
+	char *b = size > 0x900 ? (char *)g_malloc(size) : NULL;
 	if (!b) {
 		*err = -39;
 		return 0;
@@ -160,7 +174,16 @@ static u32 basepage(const char *tail, const char *env, long size, long *err)
 	wl(bp + 0x18, bp + 256);
 	wl(bp + 0x20, bp + 0x80);               /* p_dta */
 	wl(bp + 0x24, cur_bp ? cur_bp : SYSADDR(parent));
-	wl(bp + 0x2C, env ? (u32)env : (u32)_base->p_env);
+	const char *e = env ? env : (const char *)_base->p_env;
+	if (ar_lo && e) {                       /* where it can be read with 24 address lines */
+		u32 n = 0;
+		while (e[n])
+			n += (u32)strlen(e + n) + 1;
+		char *c = (char *)g_malloc_top((long)n + 2);
+		if (c)
+			memcpy(c, e, n), c[n] = c[n + 1] = 0, e = c;
+	}
+	wl(bp + 0x2C, (u32)e);
 	for (int i = 0; i < 0x7D && tail && tail[i]; i++)
 		b[0x80 + i] = tail[i];
 	return bp;
@@ -190,7 +213,7 @@ u32 load_guest(const char *path, const char *tail, const char *env, long *err)
 	/* An accessory gets what it needs and the AES's few bytes of stack, all
 	 * others what there is. */
 	u32 st_size = 0;                        /* an ST program: 4 MB, below 16 MB if it can be */
-	if (st_rez >= 0 && (long)Malloc(-1L) > 0x480000)
+	if (st_rez >= 0 && g_malloc(-1L) > 0x480000)
 		st_size = 0x400000;
 	u32 bp = basepage(tail, env, accessory ? (long)((256 + tlen + dlen + blen + 4096 + 3) & ~3u) : (long)st_size, err);
 	if (!bp) {
@@ -245,7 +268,7 @@ u32 load_guest(const char *path, const char *tail, const char *env, long *err)
 	return bp;
 fail:
 	(void)Fclose(fh);
-	(void)Mfree((void *)bp);
+	(void)g_mfree(bp);
 	return 0;
 }
 
@@ -259,6 +282,8 @@ static const char *const excname[] = {
 
 /* A CPU exception nothing in the program handles: say what and end it, as
  * the Atari's bombs do. */
+u32 fsize = 8, kbdv_at;
+
 static void bombs(int v)
 {
 	char b[160];
@@ -281,8 +306,12 @@ static void bombs(int v)
 	         v < 15 && excname[v] ? excname[v] : "exception", v, (unsigned long)rl(sp + 2),
 	         (unsigned long)(rl(sp + 2) - rl(cur_bp + 8)), rw(sp), REG(D0), REG(D1), REG(A0), REG(A1));
 	say(b);
+	if (v == 2 && io_bad) {
+		snprintf(b, sizeof b, "hardware: %06x", io_bad & 0xFFFFFF);
+		say(b);
+	}
 	/* What looks like return addresses on the program's stack, innermost first. */
-	u32 t = rl(cur_bp + 8), e = t + rl(cur_bp + 12), a = (rw(sp) & 0x2000) ? sp + 8 : REG(USP);
+	u32 t = rl(cur_bp + 8), e = t + rl(cur_bp + 12), a = (rw(sp) & 0x2000) ? sp + fsize : REG(USP);
 	int n = snprintf(b, sizeof b, "called from text+");
 	for (int i = 0, k = 0; i < 200 && k < 8; i++, a += 2) {
 		u32 v = rl(a);
@@ -295,6 +324,7 @@ static void bombs(int v)
 	guest_exit(-1);
 }
 
+int nested(void) { return level && level->up != NULL; }
 void guest_exit(int code)
 {
 	level->code = code;
@@ -319,12 +349,15 @@ int escape68(int opcode)
 	int e = opcode & 0xFF;
 	u32 sp = REG(A7);
 	if (e < 64) {                           /* an exception: its frame is at sp */
+		low_due = 1;                    /* a call can take long */
 		int super = (rw(sp) & 0x2000) != 0;
-		u32 args = super ? sp + 8 : REG(USP);
+		u32 args = super ? sp + fsize : REG(USP);
 #ifdef TRACE_TRAPS
 		{ static int n; char b[90]; u32 at = rl(sp + 2); if (e != 10 && !(e == 33 && rw(args) == 0x3f && rl(args+4) < 9) && n++ < 400) { snprintf(b, sizeof b, "v%d fn %x (%x %x %x) at text+%x sr %x\r\n", e, rw(args), rw(args+2), rw(args+4), rw(args+6), at - rl(cur_bp + 8), rw(sp)); (void)Cconws(b); } }
 #endif
 		switch (e) {
+		case 5:                         /* a division by zero: TOS takes no notice */
+			break;
 		case V_TRAP(1):
 			SETREG(D0, do_gemdos(args, sp, super));
 			break;
@@ -438,7 +471,8 @@ u32 call_regs(const struct gcall *g)
 	m68k_get_context(ctx);
 	u32 sp = (u32)stack[depth++] + sizeof stack[0];
 	if (g->vec) {                           /* the 68030's frame, format 0 */
-		ww(sp -= 2, 4 * (u32)g->vec);
+		if (fsize == 8)
+			ww(sp -= 2, 4 * (u32)g->vec);
 		wl(sp -= 4, SYSADDR(callret));
 		ww(sp -= 2, 0x2000 | (u32)g->ipl << 8);
 	} else {
@@ -583,6 +617,11 @@ static void sys_init(void)
 		low32(longs[i], (u32)Ssystem(S_GETLVAL, longs[i], 0));
 	for (unsigned i = 0; i < sizeof words / sizeof *words; i++)
 		low16(words[i], (u32)Ssystem(S_GETWVAL, words[i], 0));
+	if (ar_lo) {                                            /* its RAM: _memtop, phystop, _membot */
+		low32(0x42E, ar_hi);
+		low32(0x436, ar_hi - 32768);
+		low32(0x432, ar_lo);
+	}
 	low32(0x420, 0x752019F3);                               /* memvalid, memval2, memval3 */
 	low32(0x43A, 0x237698AA);
 	low32(0x51A, 0x5555AAAA);
@@ -622,10 +661,17 @@ int main(void)
 	anchor = malloc(33 * 1024);
 	(void)anchor;
 	_mallocChunkSize(8192);
+	if (!accessory)
+		(void)arena_init();
 	sys_init();
 	bridge_init();
+#ifndef TRACE_TRAPS                     /* (there the kernel says where it was) */
 	if (!ring0())
 		(void)Psignal(10, on_fault);    /* SIGBUS */
+#else
+	(void)on_fault;
+	{ char b[40]; snprintf(b, sizeof b, "text at %lx\r\n", (unsigned long)_base->p_tbase); (void)Cconws(b); }
+#endif
 	m68k_init();
 	m68k_set_cpu_type(M68K_CPU_TYPE_68030);
 	m68k_set_int_ack_callback(int_ack);
@@ -638,6 +684,16 @@ int main(void)
 		if (strchr(st_name, '.'))
 			*strchr(st_name, '.') = 0;
 		(void)st_enter(rez);
+		if (st_rez >= 0 && ar_lo) {     /* made for an ST: some build exceptions' frames themselves */
+			m68k_set_cpu_type(M68K_CPU_TYPE_68000);
+			m68ki_cpu.address_mask = 0xFFFFFFFF;    /* (untag does that) */
+			fsize = 6;
+			for (u32 i = 0; i < 11; i++)    /* in the first 32 KB, as TOS has it: some add 16 bits of it to 0 */
+				wl(0xDD0 + 4 * i, KBDV(i));
+			kbdv_at = 0xDD0;
+			cookie_set(0x5F435055, 0);
+			cookie_set(0x5F465055, 0);
+		}
 	}
 #ifdef TRACE_TRAPS
 	{ char b[200]; snprintf(b, sizeof b, "path %s rez %d want %d mem %lx\r\n", path, st_rez, st_wanted(path), Malloc(-1L)); (void)Cconws(b); }

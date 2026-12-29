@@ -202,6 +202,14 @@ static void __attribute__((used)) fault(struct fault *f)
 				r.n = 2, r.info[1] = INVALID;
 		}
 		if (tracing) note("%08x exception %x (%x)", (unsigned)f->eip, (unsigned)r.code, (unsigned)f->cr2);
+		if (tracing) {                          /* what on its stack looks like the way back */
+			char l[200] = "  from";
+			for (u32 i = 0, k = 6; i < 300 && k < 180; i++) {
+				u32 v = ((const u32 *)f->esp)[i];
+				if (program && v > (u32)program->base + 4096 && v < (u32)program->base + program->size && ((const u8 *)v)[-5] == 0xE8) k += (u32)sprintf(l + k, " %x", (unsigned)v);
+			}
+			note("%s", l);
+		}
 		memset(&c, 0, sizeof c);
 		c.flags = 0x10007;
 		c.edi = f->edi, c.esi = f->esi, c.ebx = f->ebx, c.edx = f->edx, c.ecx = f->ecx, c.eax = f->eax;

@@ -11,13 +11,14 @@ struct rect { s32 l, t, r, b; };
 struct surf { int w, h; u16 *px; struct rect dirty; };
 
 /* GDI objects; a handle is GDI_BASE + number */
-enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_DC };
+enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_DC, O_REGION };
 struct obj {
 	int kind, stock;
 	u32 color;                              /* a pen's, a brush's: 0x00BBGGRR; no brush: INVALID */
 	const struct font *font;
 	struct surf *s;                         /* a bitmap */
 	int mono;
+	struct rect rgn;                        /* a region: a rectangle, or the one around it */
 	u16 pat[8];                             /* a brush with a pattern of 8 by 8 */
 	int patterned;
 	u8 *dib;                                /* a bitmap whose pixels the program has: its header, then bits */
@@ -31,8 +32,10 @@ struct dc {
 	int opaque, x, y;
 	HANDLE font, brush, pen, bitmap;
 	u32 align;
+	struct rect whole;                      /* clip, before the program narrowed it; empty: it did not */
 };
 struct obj *obj_get(HANDLE h, int kind);
+W HANDLE CreateDIBitmap(HANDLE dc, const u8 *hdr, u32 init, const u8 *bits, const u8 *info, u32 use);
 HANDLE obj_new(int kind);
 struct dc *dc_get(HANDLE h);
 HANDLE dc_new(struct surf *s, int ox, int oy, const struct rect *clip);

@@ -8,14 +8,17 @@ None of these programs comes with gem4x86.
 
 ## Windows
 
-New in 0.2, and very young: about 500 functions of Windows 98, no DirectX, no networking for games.
+Very young: more than 500 functions of Windows 98, and as much of DirectX (DirectDraw, DirectSound, DirectInput) as the games below
+need. No Direct3D: 3D graphics are 3dfx's, or drawn by the game itself. No networking for games.
 
 | Program | On | |
 |---|---|---|
 | Unreal Tournament, version 400 | AMD K6-III+ with a Voodoo 3 | Installs from its original CD, with the disc's own copy protection left as it is, and plays: 3dfx graphics, sound, mouse and keyboard. About 20 pictures a second in the intro, 25 to 30 in a match |
 | Unreal Tournament, version 436 | the same | Epic's patch installs over it, and plays, without the CD |
+| Myth: The Fallen Lords | the same | Installs from its original CD and plays its tutorial, with 3dfx graphics and sound, 27 pictures a second. Nothing beyond the tutorial has been tried |
+| Myth II: Soulblighter | emulator only | Installs from its original CD (InstallShield 5) and starts its tutorial, drawn by the game itself. Not tried on a 3dfx card |
 
-Not tried or not there: multiplayer, other Windows games.
+Not tried or not there: multiplayer, other Windows games. Ctrl+Alt+Del ends a game that has the whole screen.
 
 Two things are needed that are not in the image:
 
@@ -37,20 +40,34 @@ NEOchrome, Spectrum 512, Calamus 1.04, PageStream 2.2 and AtariWorks.
 
 ## Atari ST: games
 
-Our weakest side so far. Of 20 games from the public domain that we picked by name, in the emulator only:
+New in 0.3: programs get the memory of a real ST, a 68000, and its keyboard chip.
 
-| | |
-|---|---|
-| Playable | Ballerburg |
-| Start and draw their game, not played through | Abalone, Ataxx, Blackjack (W. Melville), Vector |
-| Shows its title, takes no keys | Astro Tunnel |
-| Do not run | the other 14 |
-
-OpenUA's version for the ST runs too, on the real PC.
-
-The most common reason we know: the 68000 ignores the top byte of an address, and programs made with GFA BASIC, among others, keep
-something in it. gem4x86 does not allow for that yet. Games that start from their own boot sector, or drive the floppy themselves,
-will not run at all.
+**The joystick is on the arrow keys, Ctrl fires, Ctrl+Alt+Del ends the game.** If the screen stays black, try the space bar: some games
+wait for it without a word.
 
 A game for the ST's own screen needs to be told so, in a text file `ST68K.INF` beside it: a line `GAME.PRG low` (or `medium`, `high`),
 or `* low` for everything in the folder.
+
+Of commercial games we tried about 40, in versions whose disks hold ordinary program files:
+
+| | |
+|---|---|
+| Played for a while on the K6 | Speedball, at the ST's 50 pictures a second |
+| Start on the K6, at 50 pictures a second | Elite, Buggy Boy |
+| React to the controls, in the emulator only | Joust, Crystal Castles, Moon Patrol, Mudpies |
+| Get as far as their game or title, in the emulator only | Populous, The Sentry, Captain Blood, Gauntlet, Chase, Star Raiders, Space Quest, Deja Vu, Arkanoid, Barbarian and others |
+| Do not run | Zak McKracken, Nebulus, Sundog, Xevious, Bubble Bobble, Sim City, Pacmania (beyond its title) and others |
+
+And the 20 from the public domain that we had picked for 0.2, in the emulator only. Then one was playable; now:
+
+| | |
+|---|---|
+| React to their controls | Abalone, Ballerburg, Boulder Dash (v1.2), Vector |
+| Draw their game or their first screens, not played | 3D Asteroids, Air Warrior, Alien Blast, Astro Tunnel, Ataxx, Blackjack (W. Melville), Horror, Inversi |
+| Counts points, but its board stays black | 2048 |
+| Do not run | 1944, 3D Maze, 4k Pacman, Asteroids, BoinkOut, Bolo, Maziacs |
+
+OpenUA's version for the ST runs too, on the real PC.
+
+**What does not work:** disks that start from their boot sector, games that drive the floppy themselves, and tricks that need the
+exact timing of the ST's screen (many intros: their picture is garbled, the game behind them may still run).

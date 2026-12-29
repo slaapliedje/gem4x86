@@ -136,7 +136,7 @@ HANDLE dc_new(struct surf *s, int ox, int oy, const struct rect *clip)
 	struct rect all = { 0, 0, s->w, s->h };
 	for (u32 i = 1; i < 64; i++)
 		if (!dcs[i].s) {
-			dcs[i] = (struct dc){ s, ox, oy, all, 0, 0xFFFFFF, 1, 0, 0, stock(13), stock(0), stock(7), 0, 0 };
+			dcs[i] = (struct dc){ s, ox, oy, all, 0, 0xFFFFFF, 1, 0, 0, stock(13), stock(0), stock(7), 0, 0, { 0, 0, 0, 0 } };
 			if (clip)
 				rect_and(&dcs[i].clip, clip);
 			return DCBASE + i;
@@ -339,7 +339,7 @@ W static HANDLE CreateBitmap(int w, int h, u32 planes, u32 bpp, const u8 *bits)
 			b->s->px[y * w + x] = bpp == 1 ? (bits[y * row + x / 8] >> (7 - x % 8) & 1 ? 0xFFFF : 0) : bpp == 16 ? r16(bits + y * row + 2 * x) : 0;
 	return o;
 }
-W static HANDLE CreateDIBitmap(HANDLE dc, const u8 *hdr, u32 init, const u8 *bits, const u8 *info, u32 use)
+W HANDLE CreateDIBitmap(HANDLE dc, const u8 *hdr, u32 init, const u8 *bits, const u8 *info, u32 use)
 {
 	(void)dc, (void)use;
 	int w = (int)r32(hdr + 4), h = abs((int)r32(hdr + 8));
@@ -468,6 +468,7 @@ W static HANDLE SelectObject(HANDLE dc, HANDLE h)
 	struct obj *o = obj_get(h, 0);
 	HANDLE *p, was;
 	if (!d || !o) return 0;
+	if (o->kind == O_REGION) return 2;      /* (it stays what it was: a rectangle) */
 	p = o->kind == O_PEN ? &d->pen : o->kind == O_BRUSH ? &d->brush : o->kind == O_FONT ? &d->font : &d->bitmap;
 	was = *p;
 	*p = h;
@@ -613,7 +614,198 @@ W static u32 GetObjectA(HANDLE h, int n, void *to)
 	memcpy(to, b, (size_t)n);
 	return (u32)n;
 }
+W static u32 GetPixel(HANDLE dc, int x, int y)
+{
+	struct dc *d = dc_get(dc);
+	if (!d) return INVALID;
+	struct obj *b = obj_get(d->bitmap, O_BITMAP);
+	if (b && b->dib) dib_in(b, y, y + 1);
+	x += d->ox, y += d->oy;
+	if (x < d->clip.l || x >= d->clip.r || y < d->clip.t || y >= d->clip.b) return INVALID;
+	u32 v = d->s->px[y * d->s->w + x], r = v >> 11, g = v >> 5 & 63, bl = v & 31;
+	return (bl << 3 | bl >> 2) << 16 | (g << 2 | g >> 4) << 8 | (r << 3 | r >> 2);
+}
+W static HANDLE CreateCompatibleBitmap(HANDLE dc, int w, int h) { (void)dc; return CreateBitmap(w, h, 1, 16, NULL); }
+W static u32 StretchBlt(HANDLE to, int x, int y, int w, int h, HANDLE from, int sx, int sy, int sw, int sh, u32 rop)
+{
+	struct dc *d = dc_get(to), *s = dc_get(from);
+	struct rect r = { x, y, x + w, y + h };
+	if (w == sw && h == sh) return BitBlt(to, x, y, w, h, from, sx, sy, rop);
+	if (!d || !s || w <= 0 || h <= 0 || sw <= 0 || sh <= 0) return 0;       /* (no mirroring) */
+	struct obj *b = obj_get(s->bitmap, O_BITMAP);
+	if (b && b->dib) dib_in(b, sy, sy + sh);
+	if (!area(d, &r)) return 1;
+	for (int j = r.t; j < r.b; j++) {
+		int v = sy + s->oy + (j - d->oy - y) * sh / h;
+		if (v < 0 || v >= s->s->h) continue;
+		for (int i = r.l; i < r.r; i++) {
+			int u = sx + s->ox + (i - d->ox - x) * sw / w;
+			if (u >= 0 && u < s->s->w) d->s->px[j * d->s->w + i] = s->s->px[v * s->s->w + u];
+		}
+	}
+	return 1;
+}
+W static HANDLE ExtCreateRegion(const void *x, u32 n, const void *data) { (void)x, (void)n, (void)data; return obj_new(O_REGION); }
+W static u32 DPtoLP(HANDLE dc, void *p, int n) { (void)dc, (void)p, (void)n; return 1; }       /* a pixel is a pixel */
+W static u32 GetTextExtentExPointA(HANDLE dc, const char *s, int n, int most, s32 *fit, s32 *dx, s32 *size)
+{
+	struct dc *d = dc_get(dc);
+	const struct font *f = font_of(d ? d->font : 0);
+	int k = 0;
+	for (int i = 1; i <= n; i++) {
+		int w = text_width(f, s, i);
+		if (dx && (!fit || w <= most)) dx[i - 1] = w;
+		if (w <= most) k = i;
+	}
+	if (fit) *fit = k;
+	return GetTextExtentPoint32A(dc, s, n, size);
+}
+W static int StretchDIBits(HANDLE dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh, const u8 *bits, const u8 *info, u32 use, u32 rop)
+{
+	struct dc *d = dc_get(dc);
+	struct rect r = { x, y, x + w, y + h };
+	int W_ = (int)r32(info + 4), H = abs((int)r32(info + 8));
+	(void)use, (void)rop;
+	if (!d || w <= 0 || h <= 0 || sw <= 0 || sh <= 0) return 0;
+	if (!area(d, &r)) return sh;
+	for (int j = r.t; j < r.b; j++) {
+		int v = H - sy - sh + (j - d->oy - y) * sh / h;         /* (its 0 is at the bottom) */
+		if (v < 0 || v >= H) continue;
+		for (int i = r.l; i < r.r; i++) {
+			int u = sx + (i - d->ox - x) * sw / w;
+			if (u >= 0 && u < W_) d->s->px[j * d->s->w + i] = rgb565(dib_pixel(info, bits, u, v, H));
+		}
+	}
+	return sh;
+}
+W static int SetDIBitsToDevice(HANDLE dc, int x, int y, u32 w, u32 h, int sx, int sy, u32 first, u32 lines, const u8 *bits, const u8 *info, u32 use)
+{
+	(void)first;
+	return StretchDIBits(dc, x, y, (int)w, (int)h, sx, sy, (int)w, (int)h, bits, info, use, 0x00CC0020) ? (int)lines : 0;
+}
+W static HANDLE CreatePalette(const void *p) { (void)p; return obj_new(O_REGION); }     /* (65536 colours need none) */
+W static HANDLE SelectPalette(HANDLE dc, HANDLE p, u32 back) { (void)dc, (void)back; return p; }
+W static u32 RealizePalette(HANDLE dc) { (void)dc; return 0; }
+W static u32 SetStretchBltMode(HANDLE dc, u32 m) { (void)dc, (void)m; return 1; }
+W static u32 CreateScalableFontResourceA(u32 a, const char *b, const char *c, const char *d) { (void)a, (void)b, (void)c, (void)d; return 0; }
+W static u32 AddFontResourceA(const char *n) { (void)n; return 1; }
+W static u32 Rectangle(HANDLE dc, int l, int t, int r, int b)
+{
+	struct dc *d = dc_get(dc);
+	struct rect in = { l + 1, t + 1, r - 1, b - 1 };
+	if (!d) return 0;
+	brush_fill(d, &in, d->brush);
+	struct obj *p = obj_get(d->pen, O_PEN);
+	u32 c = p ? p->color : 0;
+	if (c != INVALID) fill(d, l, t, r, t + 1, c), fill(d, l, b - 1, r, b, c), fill(d, l, t, l + 1, b, c), fill(d, r - 1, t, r, b, c);
+	return 1;
+}
+/* Contexts put aside, eight deep for all */
+static struct { HANDLE dc; struct dc d; } saved[8];
+static int nsaved;
+W static int SaveDC(HANDLE dc)
+{
+	struct dc *d = dc_get(dc);
+	if (!d || nsaved == 8) return 0;
+	saved[nsaved].dc = dc, saved[nsaved].d = *d;
+	int level = 0;
+	for (int i = 0; i <= nsaved; i++) level += saved[i].dc == dc;
+	nsaved++;
+	return level;
+}
+W static u32 RestoreDC(HANDLE dc, int level)
+{
+	struct dc *d = dc_get(dc);
+	int have = 0, k = -1;
+	for (int i = 0; i < nsaved; i++) have += saved[i].dc == dc;
+	if (level < 0) level = have + 1 + level;
+	if (!d || level < 1 || level > have) return 0;
+	for (int i = 0, n = 0; i < nsaved; i++) if (saved[i].dc == dc && ++n == level) { k = i; break; }
+	*d = saved[k].d;
+	int o = 0;
+	for (int i = 0; i < nsaved; i++) if (i < k || saved[i].dc != dc) saved[o++] = saved[i];
+	nsaved = o;
+	return 1;
+}
+W static HANDLE CreateRectRgn(int l, int t, int r, int b) { HANDLE h = obj_new(O_REGION); if (h) obj_get(h, 0)->rgn = (struct rect){ l, t, r, b }; return h; }
+W static HANDLE CreateRectRgnIndirect(const struct rect *r) { return CreateRectRgn(r->l, r->t, r->r, r->b); }
+W static u32 SetRectRgn(HANDLE h, int l, int t, int r, int b) { struct obj *o = obj_get(h, O_REGION); if (o) o->rgn = (struct rect){ l, t, r, b }; return o != NULL; }
+W static u32 GetRgnBox(HANDLE h, struct rect *r) { struct obj *o = obj_get(h, O_REGION); if (!o) return 0; *r = o->rgn; return 2; }
+W static u32 SelectClipRgn(HANDLE dc, HANDLE h)
+{
+	struct dc *d = dc_get(dc);
+	struct obj *o = obj_get(h, O_REGION);
+	if (!d) return 0;
+	if (!d->whole.r && !d->whole.b) d->whole = d->clip;     /* what it may draw on at all */
+	d->clip = d->whole;
+	if (o) {
+		struct rect r = { o->rgn.l + d->ox, o->rgn.t + d->oy, o->rgn.r + d->ox, o->rgn.b + d->oy };
+		if (!rect_and(&d->clip, &r)) { d->clip = (struct rect){ 0, 0, 0, 0 }; return 1; }
+	}
+	return 2;
+}
+W static u32 IntersectClipRect(HANDLE dc, int l, int t, int r, int b)
+{
+	struct dc *d = dc_get(dc);
+	if (!d) return 0;
+	struct rect a = { l + d->ox, t + d->oy, r + d->ox, b + d->oy };
+	if (!d->whole.r && !d->whole.b) d->whole = d->clip;
+	if (!rect_and(&d->clip, &a)) { d->clip = (struct rect){ 0, 0, 0, 0 }; return 1; }
+	return 2;
+}
+W static u32 GetClipBox(HANDLE dc, struct rect *r)
+{
+	struct dc *d = dc_get(dc);
+	if (!d) return 0;
+	*r = (struct rect){ d->clip.l - d->ox, d->clip.t - d->oy, d->clip.r - d->ox, d->clip.b - d->oy };
+	return 2;
+}
+W static u32 GetSystemPaletteEntries(HANDLE dc, u32 a, u32 n, void *to) { (void)dc, (void)a; if (to) memset(to, 0, 4 * n); return 0; }
+W static u32 GetSystemPaletteUse(HANDLE dc) { (void)dc; return 1; }
+W static u32 GetNearestPaletteIndex(HANDLE p, u32 c) { (void)p, (void)c; return 0; }
+W static u32 GetNearestColor(HANDLE dc, u32 c) { (void)dc; return c & 0xFFFFFF; }
+W static u32 UnrealizeObject(HANDLE h) { (void)h; return 1; }
+W static u32 SetBrushOrgEx(HANDLE dc, int x, int y, s32 *was) { (void)dc, (void)x, (void)y; if (was) was[0] = was[1] = 0; return 1; }
+W static u32 SetPixel(HANDLE dc, int x, int y, u32 c) { struct dc *d = dc_get(dc); if (!d) return INVALID; fill(d, x, y, x + 1, y + 1, c); return c & 0xFFFFFF; }
+/* Pictures as a list of drawing calls, and scales other than a pixel a pixel: not yet */
+W static u32 meta1(u32 a) { (void)a; return 1; }
+W static u32 meta2(u32 a, u32 b) { (void)a, (void)b; return 1; }
+W static u32 scale4(HANDLE dc, int x, int y, s32 *was) { (void)dc, (void)x, (void)y; if (was) was[0] = was[1] = 0; return 1; }
+W static u32 ExcludeClipRect(HANDLE dc, int l, int t, int r, int b) { (void)dc, (void)l, (void)t, (void)r, (void)b; return 2; }
+W static u32 enum_fonts(HANDLE dc, const char *face, u32 fn, u32 lp) { (void)dc, (void)face, (void)fn, (void)lp; return 1; }
+W static int GetDIBits(HANDLE dc, HANDLE h, u32 from, u32 lines, u8 *bits, u8 *info, u32 use)
+{
+	struct obj *o = obj_get(h, O_BITMAP);
+	(void)dc, (void)use;
+	if (!o || !info) return 0;
+	int w = o->s->w, hh = o->s->h, bpp = r16(info + 14);
+	if (!bits || !bpp) {                            /* only a question: how large? */
+		u32 *i = (u32 *)(void *)info;
+		i[1] = (u32)w, i[2] = (u32)hh, i[3] = 1 | 24u << 16, i[4] = 0, i[5] = (u32)((w * 3 + 3) / 4 * 4 * hh);
+		return hh;
+	}
+	if (bpp != 24 && bpp != 32 && bpp != 16) return 0;
+	if (o->dib) dib_in(o, 0, hh);
+	int row = (w * bpp + 31) / 32 * 4, up = (int)r32(info + 8) > 0, n = 0;
+	for (u32 k = 0; k < lines && (int)(from + k) < hh; k++, n++) {
+		const u16 *p = o->s->px + (up ? hh - 1 - (int)(from + k) : (int)(from + k)) * w;
+		u8 *q = bits + (int)k * row;
+		for (int x = 0; x < w; x++) {
+			u32 v = p[x];
+			if (bpp == 16) { u32 z = (v >> 1 & 0x7FE0) | (v & 31); q[2 * x] = (u8)z, q[2 * x + 1] = (u8)(z >> 8); continue; }
+			u8 *t = q + x * bpp / 8;
+			t[0] = (u8)((v & 31) << 3), t[1] = (u8)((v >> 5 & 63) << 2), t[2] = (u8)(v >> 11 << 3);
+			if (bpp == 32) t[3] = 0;
+		}
+	}
+	return n;
+}
 struct fn gdi32_fns[] = {
+	F(GetDIBits),
+	F(SetPixel), F(ExcludeClipRect), { "DeleteMetaFile", meta1 }, { "PlayMetaFile", meta2 }, { "SetMetaFileBitsEx", meta2 }, { "SetMapMode", meta2 }, { "SetViewportExtEx", scale4 }, { "SetViewportOrgEx", scale4 }, { "SetWindowOrgEx", scale4 }, { "SetWindowExtEx", scale4 }, { "EnumFontsA", enum_fonts }, { "EnumFontFamiliesA", enum_fonts },
+	F(SaveDC), F(RestoreDC), F(CreateRectRgn), F(CreateRectRgnIndirect), F(SetRectRgn), F(GetRgnBox), F(SelectClipRgn), F(IntersectClipRect), F(GetClipBox), F(GetSystemPaletteEntries), F(GetSystemPaletteUse), F(GetNearestPaletteIndex), F(GetNearestColor), F(UnrealizeObject), F(SetBrushOrgEx),
+	F(StretchDIBits), F(SetDIBitsToDevice), F(CreatePalette), F(SelectPalette), F(RealizePalette), F(SetStretchBltMode), F(CreateScalableFontResourceA), F(AddFontResourceA), F(Rectangle),
+	F(GetPixel), F(CreateCompatibleBitmap), F(StretchBlt), F(ExtCreateRegion), F(DPtoLP), F(GetTextExtentExPointA), { "GetTextExtentPointA", GetTextExtentPoint32A }, { "LPtoDP", DPtoLP },
 	F(MoveToEx), F(LineTo), F(GetObjectA), F(GetBkColor), F(SetTextAlign), F(GetTextAlign), F(ExtTextOutA), F(GetTextMetricsA), F(CreateDCA),
 	F(CreateBitmap), F(CreateDIBitmap), F(CreateDIBSection), F(BitBlt), F(CreatePatternBrush), F(CreateSolidBrush), F(CreatePen), F(DeleteObject), F(CreateFontA), { "CreateFontW", CreateFontA }, F(CreateFontIndirectA), F(GetStockObject),
 	F(GetDeviceCaps), F(SelectObject), F(SetBkMode), F(SetBkColor), F(SetTextColor), F(GetTextExtentPoint32A), F(TextOutA), F(PatBlt), F(CreateCompatibleDC), F(DeleteDC),

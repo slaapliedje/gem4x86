@@ -17,13 +17,14 @@
 enum {
 	STATUS = 0,
 	CLIP0MIN = 0x08, CLIP0MAX = 0x0C, DSTBASE = 0x10, DSTFORMAT = 0x14, SRCBASE = 0x34,
-	CMDEXTRA = 0x38, SRCFORMAT = 0x54, SRCXY = 0x5C, BACK = 0x60, FORE = 0x64, DSTSIZE = 0x68, DSTXY = 0x6C,
+	CMDEXTRA = 0x38, SRCFORMAT = 0x54, SRCSIZE = 0x58, SRCXY = 0x5C, BACK = 0x60, FORE = 0x64, DSTSIZE = 0x68, DSTXY = 0x6C,
 	COMMAND = 0x70, LAUNCH = 0x80,          /* these at 1 MB */
 	COMMAND_3D = 0x120,                     /* at 2 MB */
 };
 #define BUSY     0x200                          /* STATUS */
 #define FILL     0x05
 #define BLIT     0x01                           /* screen to screen */
+#define STRETCH  0x02                           /* screen to screen, of another size */
 #define EXPAND   0x03                           /* from the processor, a bit a pixel here */
 #define CLEAR    (1u << 16)                     /* bits that are 0 leave the screen alone */
 #define ROWS_OF_32 (3u << 22)                   /* SRCFORMAT: each row begins a new 32 bits */
@@ -126,6 +127,25 @@ static bool copy(int sx, int sy, int dx, int dy, int w, int h)
 	return copy_start(sx, sy, dx, dy, w, h) && idle();
 }
 
+/* 320 pixels of h lines from line y on, twice as large (X_SCALE) */
+bool tdfx_double(ULONG from, ULONG to, ULONG pitch, int y, int h)
+{
+	aim(to, pitch, from, 640);
+	bool ok = setup();
+	if (ok) {
+		put(SRCBASE, from_base);
+		put(SRCFORMAT, from_format);
+		put(SRCSIZE, 320 | (ULONG)h << 16);
+		put(COMMAND, STRETCH | ROP(0xCC));
+		put(DSTSIZE, 640 | (ULONG)h << 17);
+		put(DSTXY, (ULONG)y << 17);
+		put(LAUNCH, (ULONG)y << 16);
+		ok = idle();
+	}
+	aim(0, 0, 0, 0);
+	return ok;
+}
+
 static bool mono(int x, int y, int w, int h, const ULONG *bits, int words,
                  uint32_t fg, uint32_t bg, bool transparent, bool xor_it)
 {
@@ -196,6 +216,10 @@ void tdfx_init(void)
 			while (ok < n && m[ok * 16384] == 0x3DF00000u + ok)
 				ok++;
 			fb_mem = ok * 65536;
+			if (fb_mem >= 0x400000) {       /* the last of it for X_SCALE */
+				fb_mem -= 0x20000;
+				fb_small = fb_mem;
+			}
 			kprintf("3dfx: %lu MB, %lu KB for screens\n", mb, fb_mem / 1024);
 		}
 		kprintf("3dfx %04x: its 2D engine draws for the VDI\n", d->device);

@@ -220,12 +220,16 @@ static u32 mono(int bit)
 	return screen_planes == 8 ? (black ? 255 : 0) : black ? 0 : screen_planes == 16 ? 0xFFFF : 0xFFFFFF;
 }
 
+/* A line is made in memory: reading one back from the card, to double it, takes a PCI card forever. */
+static u8 *small;                       /* the card enlarges: here is what it takes (X_SCALE) */
+
 static void draw_line(int y)
 {
+	static u32 line[640], spread[256];      /* spread: a byte's bits, one in each four */
 	int sw = st_rez == 0 ? 2 : 1, sh = st_rez == 2 ? 1 : 2, bpp = screen_planes / 8;
 	int bpl = st_rez == 2 ? 80 : 160;
-	const u8 *s = (const u8 *)st_phys + y * bpl;
-	u8 *d = fb + (oy + y * sh) * fbpitch + ox * bpp, *row = d;
+	const u8 *s = (const u8 *)host(st_phys) + y * bpl;
+	u8 *d = (u8 *)line, *row = fb + (oy + y * sh) * fbpitch + ox * bpp;
 	u32 px[48];
 	int sp = spec_on(y);
 
@@ -233,7 +237,28 @@ static void draw_line(int y)
 		px[i] = pixel(spec[y][i]);
 	for (int i = 0; i < 1 << st_planes && !sp; i++)
 		px[i] = st_rez == 2 ? mono(i) : pixel(pal[y][i]);
-	for (int x = 0; x < st_w; x += 16, s += 2 * st_planes)
+	if (st_rez == 0 && bpp == 2 && !sp) {   /* low resolution, 16 bits: what games need fast */
+		u32 *q = line;
+		u16 *h = (u16 *)(small + y * 640);      /* or here */
+		if (!spread[1])
+			for (int i = 0; i < 256; i++)
+				for (int b = 0; b < 8; b++)
+					spread[i] |= (u32)(i >> b & 1) << 4 * b;
+		for (int i = 0; i < 16; i++)
+			px[i] = (px[i] & 0xFFFF) * 0x10001;
+		for (int x = 0; x < 320; x += 16, s += 8)
+			for (int k = 0; k < 2; k++) {
+				u32 v = spread[s[k]] | spread[s[k + 2]] << 1 | spread[s[k + 4]] << 2 | spread[s[k + 6]] << 3;
+				if (small)
+					for (int b = 28; b >= 0; b -= 4)
+						*h++ = (u16)px[v >> b & 15];
+				else
+					for (int b = 28; b >= 0; b -= 4)
+						*q++ = px[v >> b & 15];
+			}
+		if (small)
+			return;
+	} else for (int x = 0; x < st_w; x += 16, s += 2 * st_planes)
 		for (int b = 7, k = 0; k < 16; k++, b--) {
 			const u8 *t = s + (k >> 3);
 			int v = 0;
@@ -252,9 +277,12 @@ static void draw_line(int y)
 					*(u32 *)d = px[v];
 			}
 		}
+	memcpy(row, line, (size_t)(640 * bpp));
 	if (sh == 2)
-		memcpy(row + fbpitch, row, (size_t)(640 * bpp));
+		memcpy(row + fbpitch, line, (size_t)(640 * bpp));
 }
+
+static int scale_no;
 
 static void show(void)
 {
@@ -276,19 +304,27 @@ static void show(void)
 
 	if (paused)
 		return;
+	u32 at = untag(st_phys);                /* half of a new address, for a moment: that is no memory */
+	if (ar_lo && !(at >= ar_lo && at + 32768 <= ar_hi) && at + 32768 > low_size && at - mem > 32768)
+		return;
 	if (stale)                              /* the border */
 		for (int y = 0; y < fbh; y++) {
 			if (!hidden++)
 				pointer(0);
-			if (y < oy || y >= oy + 400)
-				for (int i = 0; i < fbw; i++) {
+			for (int i = 0; i < fbw; i++) {
+				if (y >= oy && y < oy + 400 && i == ox)
+					i += 640;       /* the picture itself */
+				if (i < fbw) {
 					u32 v = st_rez == 2 ? (screen_planes == 8 ? 255 : 0) : pixel(0);
 					u8 *d = fb + y * fbpitch + i * (screen_planes / 8);
 					memcpy(d, &v, (size_t)(screen_planes / 8));
 				}
+			}
 		}
+	int lo = 200, hi = -1;
+	small = st_rez == 0 && !is && screen_planes == 16 && !scale_no ? (u8 *)__x86_trap14((long)X_SCALE, 0L) : NULL;
 	for (int y = 0; y < st_h; y++) {
-		const u8 *s = (const u8 *)st_phys + y * bpl;
+		const u8 *s = (const u8 *)host(st_phys) + y * bpl;
 		if (!stale && !memcmp(s, old + y * bpl, (size_t)bpl) &&
 		    (is && spec_on(y) ? !memcmp(spec[y], oldspec[y], sizeof spec[y])
 		                      : !memcmp(pal[y], oldpal[y], sizeof pal[y])))
@@ -296,11 +332,21 @@ static void show(void)
 		if (!hidden++)
 			pointer(0);
 		draw_line(y);
+		if (y < lo)
+			lo = y;
+		hi = y;
 		redrawn++;
 		memcpy(old + y * bpl, s, (size_t)bpl);
 		memcpy(oldpal[y], pal[y], sizeof pal[y]);
 		if (is && y < 200)
 			memcpy(oldspec[y], spec[y], sizeof spec[y]);
+	}
+	if (small && hi >= 0 && !__x86_trap14((long)X_SCALE, 1L, (long)(fb + oy * fbpitch + ox * 2), (long)fbpitch, (long)lo,
+	                                      (long)(hi - lo + 1))) {
+		scale_no = 1;                   /* it doesn't: ourselves, from now on */
+		small = NULL;
+		for (int y = lo; y <= hi; y++)
+			draw_line(y);
 	}
 	if (hidden)
 		pointer(1);
@@ -398,7 +444,7 @@ void st_take(int quick)
 		}
 		if (!memcmp(want, d, (size_t)(640 * bpp)))
 			continue;
-		u8 *s = (u8 *)st_phys + y * 80;
+		u8 *s = (u8 *)host(st_phys) + y * 80;
 		for (int x = 0; x < 640; x++) {
 			u32 v = fb_get(d + x * bpp);
 			if (v == fb_get(want + x * bpp))
@@ -609,8 +655,9 @@ int st_enter(int rez)
 				memset(fb + y * fbpitch, 0xFF, (size_t)(fbw * screen_planes / 8));
 			pointer(1);
 		}
+		low_grow();
 		if (!mem) {
-			mem = (u32)Malloc(32768L + 256);
+			mem = (u32)g_malloc_top(32768L + 256 + 65536);       /* games write past its end, which on an ST is nothing */
 			if ((long)mem <= 0) {
 				mem = 0;
 				return 0;
@@ -619,6 +666,10 @@ int st_enter(int rez)
 		}
 		memset((void *)mem, 0, 32768);
 		st_phys = mem;
+		if (ar_lo) {                    /* RAM ends with it */
+			wl(0x42E, mem + 32768);
+			wl(0x436, mem);
+		}
 		wl(0x44E, mem);
 		for (int i = 0; i < 16; i++) {
 			iop[0x240 + 2 * i] = (u8)(deflt[i] >> 8);
@@ -650,6 +701,7 @@ void st_leave(void)
 	if (st_rez < 0)
 		return;
 	st_rez = -1;
+	keys_drop();
 	colours_back();
 	if (st_own)                             /* the workspace goes with us */
 		return;
@@ -674,10 +726,8 @@ void st_setscreen(u32 log, u32 phys, int rez)
 		return;
 	if (log != 0xFFFFFFFFu)
 		wl(0x44E, log);
-	if (phys != 0xFFFFFFFFu && phys != st_phys) {
-		st_phys = phys;
-		stale = 1;
-	}
+	if (phys != 0xFFFFFFFFu)
+		st_phys = phys;                 /* (show sees what is different there: games flip pages) */
 	video_regs();
 }
 
@@ -692,7 +742,6 @@ void st_poke(u32 a)
 	} else if (a == 0x201 || a == 0x203 || a == 0x20D) {
 		/* 24 bits; the rest as the program's memory has it */
 		st_phys = (st_phys & 0xFF000000u) | (u32)iop[0x201] << 16 | (u32)iop[0x203] << 8 | (a == 0x20D ? iop[0x20D] : 0);
-		stale = 1;
 	} else if (a == 0x260 && (iop[0x260] & 3) != st_rez && (iop[0x260] & 3) < 3)
 		set_rez(iop[0x260] & 3);
 }

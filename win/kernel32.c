@@ -129,19 +129,38 @@ W static u32 SetCurrentDirectoryA(const char *n)
 }
 W static u32 GetWindowsDirectoryA(char *to, u32 room) { return give(to, room, "C:\\WINDOWS"); }
 W static u32 GetSystemDirectoryA(char *to, u32 room) { return give(to, room, sees_nt((u32)__builtin_return_address(0)) ? "C:\\WINDOWS\\SYSTEM32" : "C:\\WINDOWS\\SYSTEM"); }
+char roomy_drive(void)                          /* the drive with the most room */
+{
+	static char where;
+	u32 best = 0;
+	if (where) return where;
+	where = 'C';
+	for (int d = 2; d < 26; d++) {
+		_DISKINFO i;
+		if (!((u32)Drvmap() >> d & 1) || Dfree(&i, (short)(d + 1)) < 0) continue;
+		u32 mb = (u32)(((u64)(u32)i.b_free * (u32)i.b_secsiz * (u32)i.b_clsiz) >> 20);
+		if (mb > best) best = mb, where = (char)('A' + d);
+	}
+	return where;
+}
+W static u32 GetDiskFreeSpaceExA(const char *n, u64 *mine, u64 *all, u64 *fr)
+{
+	_DISKINFO i;
+	long r = Dfree(&i, n && n[0] && n[1] == ':' ? (short)(toupper((u8)n[0]) - 'A' + 1) : 0);
+	if (r < 0) return bad(r);
+	u64 c = (u64)(u32)i.b_secsiz * (u32)i.b_clsiz;
+	if (mine) *mine = c * (u32)i.b_free;
+	if (fr) *fr = c * (u32)i.b_free;
+	if (all) *all = c * (u32)i.b_total;
+	return 1;
+}
 /* \TEMP on the drive with the most room: an installer may unpack a whole game there */
 W static u32 GetTempPathA(u32 room, char *to)
 {
 	static char where[12];
 	if (!where[0]) {
-		u32 best = 0;
 		strcpy(where, "C:\\");
-		for (int d = 2; d < 26; d++) {
-			_DISKINFO i;
-			if (!((u32)Drvmap() >> d & 1) || Dfree(&i, (short)(d + 1)) < 0) continue;
-			u32 mb = (u32)(((u64)(u32)i.b_free * (u32)i.b_secsiz * (u32)i.b_clsiz) >> 20);
-			if (mb > best) best = mb, where[0] = (char)('A' + d);
-		}
+		where[0] = roomy_drive();
 		strcpy(where + 3, "TEMP");
 		long r = Dcreate(where);
 		strcpy(where + (r < 0 && Fattrib(where, 0, 0) < 0 ? 3 : 7), r < 0 && Fattrib(where, 0, 0) < 0 ? "" : "\\");
@@ -309,6 +328,10 @@ W static HANDLE CreateFileA(const char *n, u32 access, u32 share, void *sec, u32
 	long fd;
 	if (how == 1 && there) {
 		fail(80);
+		return INVALID;
+	}
+	if (there && GetFileAttributesA(n) & 16) {      /* a folder can't be opened like this: programs ask in this way whether it is there */
+		fail(5);
 		return INVALID;
 	}
 	if ((how == 3 || how == 5) && !there) {
@@ -883,7 +906,7 @@ W static u32 CreateProcessA(const char *app, char *line, void *sa, void *ta, u32
 	pi[3] = (u32)pid << 8 | 1;
 	return 1;
 }
-int run_program(const char *f, const char *args, const char *dir)       /* started, and on its own from then on */
+int run_program(const char *f, const char *args, const char *dir, u32 *process)       /* started, and on its own from then on */
 {
 	u32 pi[4];
 	char *line = malloc(strlen(f) + (args ? strlen(args) : 0) + 4);
@@ -891,7 +914,9 @@ int run_program(const char *f, const char *args, const char *dir)       /* start
 	sprintf(line, "\"%s\" %s", f, args ? args : "");
 	u32 r = CreateProcessA(NULL, line, NULL, NULL, 0, 0, NULL, dir, NULL, pi);
 	free(line);
-	if (r) CloseHandle(pi[0]), CloseHandle(pi[1]);
+	if (r) CloseHandle(pi[1]);
+	if (r && process) *process = pi[0];
+	else if (r) CloseHandle(pi[0]);
 	return r != 0;
 }
 static char *narrow(const u16 *w)               /* to be freed */
@@ -1184,14 +1209,6 @@ W static HANDLE CreateEventA(void *sec, u32 manual, u32 set, const char *n)
 }
 W static u32 SetEvent(HANDLE h) { struct handle *p = handle_get(h, H_EVENT); if (p) p->a = 1; return p != NULL; }
 W static u32 ResetEvent(HANDLE h) { struct handle *p = handle_get(h, H_EVENT); if (p) p->a = 0; return p != NULL; }
-W static u32 GetProfileIntA(const char *s, const char *k, int d) { (void)s, (void)k; return (u32)d; }
-W static u32 GetProfileStringA(const char *s, const char *k, const char *d, char *to, u32 room)
-{
-	(void)s, (void)k;
-	if (!room) return 0;
-	snprintf(to, room, "%s", d ? d : "");
-	return (u32)strlen(to);
-}
 W static void OutputDebugStringA(const char *s) { note("win: \"%s\"", s); }
 W static u32 IsProcessorFeaturePresent(u32 f) { return f == 8 || f == 2; }      /* its clock; CMPXCHG8B */
 W static u32 UnhandledExceptionFilter(void *p) { (void)p; return 1; }
@@ -1444,7 +1461,264 @@ void kernel_init(void)
 }
 
 #define F(n) { #n, n }
+/* Resources: what is found is where it is, with its size remembered */
+W static u32 zero0_(u32 r) { (void)r; return 0; }
+static struct { const u8 *p; u32 n; } found[64];
+W static u32 FindResourceA(u32 inst, const char *n, const char *type)
+{
+	u32 k = (u32)type, size = 0;
+	if ((u32)n > 65535 && *n == '#') n = (const char *)(u32)atoi(n + 1);
+	if (k > 65535 && *type == '#') k = (u32)atoi(type + 1);
+	const u8 *p = resource(inst, k, n, &size);
+	if (!p) return fail(1812);
+	int f = 0;
+	for (int i = 0; i < 64; i++) if (found[i].p == p || !found[i].p) { f = i; break; }
+	found[f].p = p, found[f].n = size;
+	return (u32)p;
+}
+W static u32 SizeofResource(u32 inst, u32 r) { (void)inst; for (int i = 0; i < 64; i++) if ((u32)found[i].p == r) return found[i].n; return 0; }
+W static u32 LoadResource(u32 inst, u32 r) { (void)inst; return r; }
+W static u32 LockResource(u32 r) { return r; }
+W static u32 FileTimeToDosDateTime(const u64 *f, u16 *d, u16 *t)
+{
+	struct systime s;
+	from_ft(*f, &s);
+	if (s.y < 1980 || s.y > 2107) return fail(87);
+	*d = (u16)((s.y - 1980) << 9 | s.m << 5 | s.d), *t = (u16)(s.h << 11 | s.min << 5 | s.s / 2);
+	return 1;
+}
+W static u32 MoveFileExA(const char *a, const char *b, u32 how)
+{
+	if (how & 4) { note("win: at the next start: %s -> %s (not done)", a, b ? b : "nothing"); return 1; }
+	if (!b) return DeleteFileA(a);
+	if (how & 1) (void)DeleteFileA(b);
+	return MoveFileA(a, b);
+}
+W static u32 GetShortPathNameA(const char *n, char *to, u32 room)       /* (the long one does as well everywhere here) */
+{
+	return GetFileAttributesA(n) == INVALID ? 0 : give(to, room, n);
+}
+W static void *GlobalReAlloc(void *p, u32 n, u32 how) { return how & 0x80 ? p : (void *)HeapReAlloc(0, how & 0x40 ? 8 : 0, p, n); }
+W static u32 GetVolumeInformationA(const char *root, char *name, u32 room, u32 *serial, u32 *most, u32 *flags, char *fs, u32 fsroom)
+{
+	char full[264], pat[8] = "C:\\*.*";
+	_DTA dta, *was = Fgetdta();
+	full_name(root ? root : ".", full);
+	pat[0] = full[0];
+	Fsetdta(&dta);
+	long r = Fsfirst(pat, 8);
+	Fsetdta(was);
+	if (r < 0 && r != -33 && r != -49) return bad(r);
+	char l[16];
+	int k = 0;
+	for (const char *p = dta.dta_name; r >= 0 && *p && k < 12; p++) if (*p != '.' || k != 8) l[k++] = *p;
+	l[k] = 0;
+	int cd = GetDriveTypeA(pat) == 5;
+	char v[36];
+	if (cd && (trap_14_wll(0x560D, 0L, 0L) & 255) == toupper(pat[0]) - 'A' && trap_14_wll(0x560D, 3L, (long)v) >= 0) l[0] = 0;
+	else strcpy(v, l);
+	u32 h = 0;
+	for (int i = 0; v[i]; i++) h = h * 33 + (u8)v[i];
+	if (name) (void)give(name, room, v);
+	if (serial) *serial = h ^ 0x19990000u;
+	if (most) *most = 255;
+	if (flags) *flags = 6;
+	if (fs) (void)give(fs, fsroom, cd ? "CDFS" : "FAT32");
+	return 1;
+}
+W static u32 IsDBCSLeadByte(u32 c) { (void)c; return 0; }
+W static u32 WinExec(const char *line, u32 show)
+{
+	u32 pi[4];
+	(void)show;
+	char *l = strdup(line);
+	u32 r = l ? CreateProcessA(NULL, l, NULL, NULL, 0, 0, NULL, NULL, NULL, pi) : 0;
+	free(l);
+	if (!r) return 2;
+	CloseHandle(pi[0]), CloseHandle(pi[1]);
+	return 33;
+}
+W static u32 global_size(const void *p) { return p ? HeapSize(0, 0, p) : 0; }
+/* .INI files */
+static char *ini_read(const char *n, char *full, long *size)
+{
+	if (strchr(n, '\\') || strchr(n, ':')) full_name(n, full);
+	else snprintf(full, 264, "C:\\WINDOWS\\%s", n);
+	long f = Fopen(full, 0), s = 0;
+	char *b;
+	if (f >= 0) s = Fseek(0, (short)f, 2), (void)Fseek(0, (short)f, 0);
+	if ((b = malloc((size_t)s + 2))) {
+		if (f >= 0) s = Fread((short)f, s, b);
+		b[s < 0 ? 0 : s] = 0;
+	}
+	if (f >= 0) (void)Fclose((short)f);
+	*size = s;
+	return b;
+}
+static char *ini_line(char *p, char **next) { char *e = p + strcspn(p, "\r\n"); *next = e + strspn(e, "\r\n"); return e; }
+static char *ini_section(char *b, const char *sec)      /* behind its line, or NULL */
+{
+	size_t l = strlen(sec);
+	for (char *p = b, *n; *p; p = n) {
+		(void)ini_line(p, &n);
+		if (*p == '[' && !strncasecmp(p + 1, sec, l) && p[1 + l] == ']') return n;
+	}
+	return NULL;
+}
+W static u32 GetPrivateProfileStringA(const char *sec, const char *key, const char *def, char *to, u32 room, const char *file)
+{
+	char full[264];
+	long size;
+	u32 k = 0;
+	if (!room) return 0;
+	char *b = ini_read(file ? file : "WIN.INI", full, &size), *p = b && sec ? ini_section(b, sec) : b, *n;
+	if (sec && key) {
+		size_t l = strlen(key);
+		for (; p && *p && *p != '['; p = n) {
+			char *e = ini_line(p, &n), *v = p + l;
+			if (strncasecmp(p, key, l)) continue;
+			while (*v == ' ' || *v == '\t') v++;
+			if (*v != '=') continue;
+			for (v++; *v == ' ' || *v == '\t'; v++) ;
+			while (e > v && (e[-1] == ' ' || e[-1] == '\t')) e--;
+			if (e - v > 1 && (*v == '"' || *v == '\'') && e[-1] == *v) v++, e--;
+			for (; v < e && k + 1 < room; v++) to[k++] = *v;
+			to[k] = 0;
+			free(b);
+			return k;
+		}
+		free(b);
+		return give(to, room, def ? def : "") ? (u32)strlen(to) : 0;
+	}
+	for (; p && *p; p = n) {                        /* all keys, or all sections */
+		char *e = ini_line(p, &n);
+		if (sec && *p == '[') break;
+		if (!sec && *p != '[') continue;
+		char *a = sec ? p : p + 1, *z = sec ? memchr(p, '=', (size_t)(e - p)) : memchr(p, ']', (size_t)(e - p));
+		if (!z) continue;
+		while (sec && z > a && z[-1] == ' ') z--;
+		for (; a < z && k + 2 < room; a++) to[k++] = *a;
+		if (k + 2 <= room) to[k++] = 0;
+	}
+	to[k < room ? k : room - 1] = 0;
+	free(b);
+	return k;
+}
+W static u32 GetPrivateProfileIntA(const char *sec, const char *key, int def, const char *file)
+{
+	char v[32];
+	return GetPrivateProfileStringA(sec, key, "", v, sizeof v, file) ? (u32)atoi(v) : (u32)def;
+}
+W static u32 WritePrivateProfileStringA(const char *sec, const char *key, const char *val, const char *file)
+{
+	char full[264];
+	long size;
+	if (!sec) return 1;                             /* (nothing is kept in memory) */
+	char *b = ini_read(file ? file : "WIN.INI", full, &size), *at = b ? ini_section(b, sec) : NULL, *cut, *n;
+	if (!b) return fail(8);
+	cut = at;                                       /* [at, cut) goes, the new line comes in its place */
+	int fresh = !at, found = 0;
+	if (fresh) at = cut = b + strlen(b);
+	else if (!key) {                                /* the whole section */
+		while (*cut && *cut != '[') (void)ini_line(cut, &n), cut = n;
+		for (at--; at > b && at[-1] != '\n' && at[-1] != '\r'; at--) ;
+		while (at > b && *at != '[') { for (at--; at > b && at[-1] != '\n' && at[-1] != '\r'; at--) ; }
+	} else {
+		size_t l = strlen(key);
+		char *p = at;
+		for (; *p && *p != '['; p = n) {
+			(void)ini_line(p, &n);
+			char *v = p + l;
+			if (strncasecmp(p, key, l)) continue;
+			while (*v == ' ' || *v == '\t') v++;
+			if (*v == '=') { at = p, cut = n, found = 1; break; }
+		}
+		if (!found) at = cut = p;
+	}
+	long f = Fcreate(full, 0);
+	if (f < 0) { free(b); return bad(f); }
+	(void)Fwrite((short)f, at - b, b);
+	if (at > b && at[-1] != '\n') (void)Fwrite((short)f, 2, "\r\n");
+	if (key && val) {
+		char *l = malloc(strlen(sec) + strlen(key) + strlen(val) + 12);
+		if (l) (void)Fwrite((short)f, fresh ? sprintf(l, "[%s]\r\n%s=%s\r\n", sec, key, val) : sprintf(l, "%s=%s\r\n", key, val), l);
+		free(l);
+	}
+	(void)Fwrite((short)f, (long)strlen(cut), cut);
+	(void)Fclose((short)f);
+	free(b);
+	return 1;
+}
+W static u32 WriteProfileStringA(const char *s, const char *k, const char *v) { return WritePrivateProfileStringA(s, k, v, "WIN.INI"); }
+W static u32 GetProfileStringA(const char *s, const char *k, const char *d, char *to, u32 n) { return GetPrivateProfileStringA(s, k, d, to, n, "WIN.INI"); }
+W static u32 GetProfileIntA(const char *s, const char *k, int d) { return GetPrivateProfileIntA(s, k, d, "WIN.INI"); }
+/* The folders in a folder (its path ends in \\), sorted: names, one after the other, to be freed */
+int list_folders(const char *path, char **names)
+{
+	char pat[270];
+	u32 d[80];
+	int n = 0;
+	char *b = malloc(256 * 128);
+	*names = b;
+	if (!b) return 0;
+	snprintf(pat, sizeof pat, "%s*.*", path);
+	u32 h = FindFirstFileA(pat, (void *)d);
+	if (h == INVALID) return 0;
+	do {
+		const char *t = (const char *)(d + 11);
+		if (d[0] & 16 && !(d[0] & 2) && strcmp(t, ".") && strcmp(t, "..") && n < 256) snprintf(b + 128 * n, 128, "%s", t), n++;
+	} while (FindNextFileA(h, (void *)d));
+	CloseHandle(h);
+	for (int i = 1; i < n; i++)
+		for (int j = i; j && strcasecmp(b + 128 * (j - 1), b + 128 * j) > 0; j--) {
+			char x[128];
+			memcpy(x, b + 128 * j, 128), memcpy(b + 128 * j, b + 128 * (j - 1), 128), memcpy(b + 128 * (j - 1), x, 128);
+		}
+	return n;
+}
+W static u32 SleepEx(u32 ms, u32 al) { (void)al; Sleep(ms); return 0; }
+W static u32 DisableThreadLibraryCalls(u32 m) { (void)m; return 1; }
+W static u32 LoadModule(const char *n, void *p) { (void)n, (void)p; return 2; }
+W static u32 GetPrivateProfileSectionA(const char *sec, char *to, u32 room, const char *file)   /* its lines, one after the other */
+{
+	char full[264];
+	long size;
+	u32 k = 0;
+	if (room < 2) return 0;
+	char *b = ini_read(file, full, &size), *n;
+	for (char *p = b ? ini_section(b, sec) : NULL; p && *p && *p != '['; p = n) {
+		char *e = ini_line(p, &n);
+		if (*p == ';') continue;
+		for (; p < e && k + 2 < room; p++) to[k++] = *p;
+		if (k + 2 <= room) to[k++] = 0;
+	}
+	to[k] = 0;
+	free(b);
+	return k ? k - 1 : 0;
+}
+W static u32 WritePrivateProfileSectionA(const char *sec, const char *lines, const char *file)
+{
+	(void)WritePrivateProfileStringA(sec, NULL, NULL, file);
+	for (; lines && *lines; lines += strlen(lines) + 1) {
+		const char *eq = strchr(lines, '=');
+		char key[256];
+		if (!eq || eq - lines > 255) continue;
+		sprintf(key, "%.*s", (int)(eq - lines), lines);
+		if (!WritePrivateProfileStringA(sec, key, eq + 1, file)) return 0;
+	}
+	return 1;
+}
+W static u32 GetProfileSectionA(const char *s, char *to, u32 room) { return GetPrivateProfileSectionA(s, to, room, "WIN.INI"); }
+W static u32 WriteProfileSectionA(const char *s, const char *l) { return WritePrivateProfileSectionA(s, l, "WIN.INI"); }
+W static u32 GlobalCompact(u32 n) { (void)n; long r = Mxalloc(-1L, 3); return r > 0 ? (u32)r : 0; }
+W static u32 no_console2(u32 h, u32 a) { (void)h, (void)a; return 0; }
+W static u32 lstrlenW(const u16 *s) { u32 n = 0; while (s && s[n]) n++; return n; }
+W static HANDLE OpenProcess(u32 access, u32 inherit, u32 pid) { (void)access, (void)inherit; return pid ? handle_new(H_PROCESS, (int)pid, NULL) : fail(87); }
 struct fn kernel32_fns[] = {
+	F(OpenProcess),
+	F(GetPrivateProfileSectionA), F(WritePrivateProfileSectionA), F(GetProfileSectionA), F(WriteProfileSectionA), F(GlobalCompact), { "SetConsoleTextAttribute", no_console2 }, { "GetConsoleScreenBufferInfo", no_console2 }, F(lstrlenW),
+	F(SleepEx), F(DisableThreadLibraryCalls), F(LoadModule), F(FileTimeToDosDateTime), F(MoveFileExA), F(GetShortPathNameA), F(GlobalReAlloc), F(GetVolumeInformationA), F(IsDBCSLeadByte), F(WinExec), F(GetPrivateProfileStringA), F(GetPrivateProfileIntA),
+	F(WritePrivateProfileStringA), F(WriteProfileStringA), { "GlobalSize", global_size }, { "LocalSize", global_size }, { "LocalReAlloc", GlobalReAlloc },
 	F(CloseHandle), F(lstrlenA), F(lstrcpyA), F(lstrcatA), F(lstrcpynA), F(lstrcmpA), F(lstrcmpiA),
 	{ "lstrlen", lstrlenA }, { "lstrcpy", lstrcpyA }, { "lstrcat", lstrcatA }, { "lstrcpyn", lstrcpynA }, { "lstrcmp", lstrcmpA }, { "lstrcmpi", lstrcmpiA }, F(GetModuleHandleW), F(GetProcessWorkingSetSize), F(GetExitCodeProcess), F(SetEndOfFile), F(CompareStringA), F(CompareStringW), F(GetLocaleInfoW), F(GetModuleFileNameW), F(GetCurrentDirectoryW), F(CopyFileA), F(CreateDirectoryA), F(CreateFileA), F(CreateMutexA), F(ReleaseMutex), F(CreateSemaphoreA), F(ReleaseSemaphore), F(PulseEvent), F(DeleteFileA), F(ExitProcess),
 	F(FileTimeToSystemTime), F(FindFirstFileA), F(FindNextFileA), F(FormatMessageA), F(FreeLibrary), F(GetACP), F(GetCPInfo), F(GetCommandLineA),
@@ -1452,7 +1726,7 @@ struct fn kernel32_fns[] = {
 	F(GetDiskFreeSpaceA), F(GetDriveTypeA), F(GetEnvironmentStrings), F(GetEnvironmentVariableA), F(GetFileAttributesA), F(GetFileInformationByHandle),
 	F(GetFileSize), F(GetFileType), F(GetFullPathNameA), F(GetLastError), F(GetLocalTime), F(GetLocaleInfoA), F(GetLogicalDrives), F(GetModuleFileNameA),
 	F(GetModuleHandleA), F(GetOEMCP), F(GetProcAddress), F(GetProcessHeap), F(GetStartupInfoA), F(GetStdHandle), F(GetStringTypeA), F(GetStringTypeW),
-	F(GetTempFileNameA), F(OpenFile), { "_lopen", lopen_ }, { "_lcreat", lcreat_ }, { "_lread", lread_ }, { "_lwrite", lwrite_ }, { "_llseek", llseek_ }, { "_lclose", lclose_ },
+	F(FindResourceA), F(SizeofResource), F(LoadResource), F(LockResource), { "FreeResource", zero0_ }, F(GetTempFileNameA), F(GetDiskFreeSpaceExA), F(OpenFile), { "_lopen", lopen_ }, { "_lcreat", lcreat_ }, { "_lread", lread_ }, { "_lwrite", lwrite_ }, { "_hread", lread_ }, { "_hwrite", lwrite_ }, { "_llseek", llseek_ }, { "_lclose", lclose_ },
 	 F(DosDateTimeToFileTime), F(GetSystemDirectoryA), F(GetSystemInfo), F(GetTempPathA), F(GetTickCount), F(GetTimeZoneInformation), F(GetUserDefaultLangID), F(GetVersion),
 	F(GetVersionExA), F(GetWindowsDirectoryA), F(GlobalAlloc), F(GlobalFree), F(GlobalMemoryStatus), F(HeapAlloc), F(HeapCompact), F(HeapCreate), F(HeapFree),
 	F(HeapReAlloc), F(HeapSize), F(HeapValidate), F(InterlockedExchange), F(IsBadReadPtr), F(IsValidCodePage), F(LCMapStringA), F(LCMapStringW),

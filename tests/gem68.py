@@ -175,7 +175,7 @@ try:
         elif op == "rclick": mon("mouse_button 2", "mouse_button 0", gap=0.1); time.sleep(0.8)
         elif op == "drag":
             mon("mouse_button 1", gap=0.4); move(*map(int, arg.split(","))); mon("mouse_button 0"); time.sleep(0.5)
-        elif op == "key":   mon("sendkey " + arg, gap=0.3)
+        elif op == "key":   mon("sendkey " + arg.replace("@", " "), gap=0.3)
         elif op == "type":
             for ch in arg: mon("sendkey " + KEYS.get(ch, "shift-" + ch.lower() if ch.isupper() else ch), gap=0.12)
         elif op == "wait":  time.sleep(float(arg))

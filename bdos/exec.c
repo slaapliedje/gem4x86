@@ -17,6 +17,7 @@ PD *run, *pdtab[NUMPDS];
 static struct pdx pdxs[NUMPDS + 8];
 
 extern const uchar m68k_prg[], m68k_prg_end[], dos_prg[], dos_prg_end[], win_prg[], win_prg_end[];
+extern unsigned long blob_move;         /* they may be elsewhere than they were linked for (arch/pc/pc.c) */
 
 static struct { OFD *file; char *env; PD *pd; } load;   /* under way: exec_undo */
 static struct src { OFD *file; const uchar *p, *end; } src;
@@ -86,6 +87,10 @@ static ulong envlen(const char *e)      /* with its end: an empty string */
 }
 
 /* The basepage: its memory, the parent's directories and standard handles. */
+/* A program gets all the memory there is, and gives back what it doesn't want: so it always was. The Windows runner says
+ * beforehand: the program that started it goes on meanwhile, and wants memory too. */
+static ulong modest;                    /* so much behind the program, 0: all */
+
 static long makepd(ulong need, const char *tail, const char *env, ulong flags, const char *path)
 {
 	if (!env)
@@ -103,6 +108,8 @@ static long makepd(ulong need, const char *tail, const char *env, ulong flags, c
 	struct pdx *x = pdx_of(0);
 	if (!x || (ulong)most < need + sizeof(PD))
 		return undo(ENSMEM);
+	if (modest && (ulong)most > need + sizeof(PD) + modest)
+		most = (long)((need + sizeof(PD) + modest + 15) & ~15ul);
 	PD *pd = (PD *)xmalloc(most);
 	if (!pd)
 		return undo(ENSMEM);
@@ -204,6 +211,7 @@ static long loadprg(const char *path, const char *tail, const char *env)
 	if (dos || (n == 28 && h[0] == 0x60 && h[1] == 0x1A)) {
 		int win = dos && is_pe(load.file);
 		src = win ? (struct src){ 0, win_prg, win_prg_end } : dos ? (struct src){ 0, dos_prg, dos_prg_end } : (struct src){ 0, m68k_prg, m68k_prg_end };
+		src.p += blob_move, src.end += blob_move;
 		runfile = path;
 		n = get(h, sizeof h);
 	}
@@ -212,7 +220,9 @@ static long loadprg(const char *path, const char *tail, const char *env)
 	ulong tlen = be32(h + 2), dlen = be32(h + 6), blen = be32(h + 10), slen = be32(h + 14);
 	if ((tlen | dlen | blen | slen) >> 28)
 		return undo(EPLFMT);
+	modest = src.p && src.end == win_prg_end + blob_move ? 512 * 1024ul : 0;
 	r = makepd(tlen + dlen + blen, tail, env, be32(h + 22), runfile);
+	modest = 0;
 	if (r < 0)
 		return undo(r);
 	PD *pd = (PD *)r;

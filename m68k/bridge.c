@@ -31,17 +31,17 @@ extern long _stksize;
  * listed is EINVFN, as in a GEMDOS that doesn't have it. */
 static const struct call { u16 fn; char args[6]; u8 post; } calls[] = {
 	{ 0x01, "", 0 }, { 0x02, "w", 0 }, { 0x03, "", 0 }, { 0x04, "w", 0 }, { 0x05, "w", 0 },
-	{ 0x06, "w", 0 }, { 0x07, "", 0 }, { 0x08, "", 0 }, { 0x09, "l", 0 }, { 0x0A, "l", 0 },
+	{ 0x06, "w", 0 }, { 0x07, "", 0 }, { 0x08, "", 0 }, { 0x09, "p", 0 }, { 0x0A, "p", 0 },
 	{ 0x0B, "", 0 }, { 0x0E, "w", 0 }, { 0x10, "", 0 }, { 0x11, "", 0 }, { 0x12, "", 0 },
-	{ 0x13, "", 0 }, { 0x14, "ll", 0 }, { 0x19, "", 0 }, { 0x1A, "l", 0 },
+	{ 0x13, "", 0 }, { 0x14, "ll", 0 }, { 0x19, "", 0 }, { 0x1A, "p", 0 },
 	{ 0x2A, "", 0 }, { 0x2B, "w", 0 }, { 0x2C, "", 0 }, { 0x2D, "w", 0 }, { 0x2F, "", 0 },
-	{ 0x36, "lw", DFREE }, { 0x39, "l", 0 }, { 0x3A, "l", 0 }, { 0x3B, "l", 0 },
-	{ 0x3C, "lw", 0 }, { 0x3D, "lw", 0 }, { 0x3E, "w", 0 }, { 0x3F, "wll", 0 },
-	{ 0x40, "wll", 0 }, { 0x41, "l", 0 }, { 0x42, "lww", 0 }, { 0x43, "lww", 0 },
-	{ 0x45, "w", 0 }, { 0x46, "ww", 0 }, { 0x47, "lw", 0 },
+	{ 0x36, "pw", DFREE }, { 0x39, "p", 0 }, { 0x3A, "p", 0 }, { 0x3B, "p", 0 },
+	{ 0x3C, "pw", 0 }, { 0x3D, "pw", 0 }, { 0x3E, "w", 0 }, { 0x3F, "wlp", 0 },
+	{ 0x40, "wlp", 0 }, { 0x41, "p", 0 }, { 0x42, "lww", 0 }, { 0x43, "pww", 0 },
+	{ 0x45, "w", 0 }, { 0x46, "ww", 0 }, { 0x47, "pw", 0 },
 	
-	{ 0x4E, "lw", DTAOUT }, { 0x4F, "", DTAOUT }, { 0x56, "wll", 0 }, { 0x57, "lww", FDATIME },
-	{ 0xFF, "", 0 }, { 0x100, "l", PIPE }, { 0x104, "wlw", FCNTL }, { 0x105, "w", 0 },
+	{ 0x4E, "pw", DTAOUT }, { 0x4F, "", DTAOUT }, { 0x56, "wpp", 0 }, { 0x57, "pww", FDATIME },
+	{ 0xFF, "", 0 }, { 0x100, "p", PIPE }, { 0x104, "wlw", FCNTL }, { 0x105, "w", 0 },
 	{ 0x106, "w", 0 }, { 0x107, "ww", 0 }, { 0x108, "wlw", 0 }, { 0x109, "", 0 },
 	{ 0x10B, "", 0 }, { 0x10C, "", 0 }, { 0x111, "ww", 0 }, { 0x116, "l", 0 }, { 0x117, "l", 0 },
 	{ 0x11C, "wl", 0 }, { 0x120, "l", 0 }, { 0x121, "", 0 }, { 0x123, "", 0 },
@@ -62,27 +62,30 @@ static void on_signal(long sig)
 /* Super: the RTE frame moves to the new supervisor stack. */
 static u32 super(u32 stack, u32 frame, int is_super)
 {
-	u32 sr = rw(frame), pc = rl(frame + 2), fmt = rw(frame + 6), nsp, ret;
+	u32 sr = rw(frame), pc = rl(frame + 2), fmt = fsize == 8 ? rw(frame + 6) : 0, nsp, ret;
 
 	if (stack == 1)
 		return is_super ? 0xFFFFFFFFu : 0;
 	if (!is_super) {
 		nsp = stack ? stack : REG(USP);
-		ret = frame + 8;                /* the old supervisor stack */
+		ret = frame + fsize;              /* the old supervisor stack */
 		sr |= 0x2000;
 	} else {
 		nsp = stack;
-		SETREG(USP, frame + 8);         /* go on on this stack, in user mode */
+		SETREG(USP, frame + fsize);         /* go on on this stack, in user mode */
 		ret = 0;
 		sr &= ~0x2000u;
 	}
-	nsp -= 8;
+	nsp -= fsize;
 	ww(nsp, sr);
 	wl(nsp + 2, pc);
-	ww(nsp + 6, fmt);
+	if (fsize == 8)
+		ww(nsp + 6, fmt);
 	SETREG(A7, nsp);
 	return ret;
 }
+
+static int resident;                    /* the program that has just ended stays: Ptermres */
 
 static u32 pexec(u32 mode, u32 name, u32 tail, u32 env)
 {
@@ -90,7 +93,21 @@ static u32 pexec(u32 mode, u32 name, u32 tail, u32 env)
 	u32 bp;
 
 	switch (mode) {
-	case 0:                                 /* a process of its own, 68k or native */
+	case 0:
+		/* An intro or a loader and its game: they have the vectors and the memory in common, as on an ST */
+		if (st_rez >= 0 && ar_lo) {
+			bp = load_guest((const char *)name, (const char *)tail, (const char *)env, &err);
+			if (bp) {
+				int code = run_guest(bp);
+				if (!resident)
+					g_mfree_all(bp), (void)g_mfree(bp);
+				resident = 0;
+				return (u32)code;
+			}
+			if (err != -66)
+				return (u32)err;
+		}
+		/* fall through: a process of its own, 68k or native */
 	case 100:
 		return (u32)__x86_trap1(0x4BL, (long)mode, (long)name, (long)tail, (long)env);
 	case 3:
@@ -104,7 +121,7 @@ static u32 pexec(u32 mode, u32 name, u32 tail, u32 env)
 	case 6: {                               /* in here, while this program waits */
 		int code = run_guest(tail);
 		if (mode == 6)
-			(void)Mfree((void *)tail);
+			(void)g_mfree(tail);
 		return (u32)code & 0xffff;
 	}
 	}
@@ -168,15 +185,15 @@ static u32 ssystem(int mode, u32 a1, u32 a2)
 			}
 		}
 	case S_GETLVAL:
-		return a1 < LOWTOP - 4 ? rl(a1) : (u32)-36;
+		return a1 < low_size - 4 ? rl(a1) : (u32)-36;
 	case S_GETWVAL:
-		return a1 < LOWTOP - 4 ? rw(a1) : (u32)-36;
+		return a1 < low_size - 4 ? rw(a1) : (u32)-36;
 	case S_GETBVAL:
-		return a1 < LOWTOP - 4 ? rb(a1) : (u32)-36;
+		return a1 < low_size - 4 ? rb(a1) : (u32)-36;
 	case S_SETLVAL:
 	case S_SETWVAL:
 	case S_SETBVAL:
-		if (a1 >= LOWTOP - 4)
+		if (a1 >= low_size - 4)
 			return (u32)-36;
 		if (mode == S_SETLVAL) wl(a1, a2);
 		else if (mode == S_SETWVAL) ww(a1, a2);
@@ -240,9 +257,9 @@ static void settle(void)
 {
 	if (late) {
 		if (late_size < 0)
-			(void)__x86_trap1(0x49L, (long)late);
+			(void)g_mfree(late);
 		else
-			(void)__x86_trap1(0x4AL, 0L, (long)late, late_size);
+			(void)g_mshrink(late, late_size);
 	}
 	late = 0;
 }
@@ -251,7 +268,7 @@ static long mfree(u32 p)
 {
 	settle();
 	if (!blocks_has(p))
-		return __x86_trap1(0x49L, (long)p);
+		return g_mfree(p);
 	trees_gone(p, block_size(p));
 	blocks_drop(p);
 	late = p;
@@ -268,7 +285,7 @@ static int shrink_under(u32 p, u32 size, u32 sp)
 	u32 top = rl(p + 4), n = (KEPT_STACK + 4095) & ~4095u;
 	static u8 save[KEPT_STACK];
 
-	if (p != cur_bp || sp <= p + size || sp >= top)
+	if (ar_lo || p != cur_bp || sp <= p + size || sp >= top)
 		return 0;
 	if (top - sp > sizeof save || top - p < size + 2 * n)
 		return 1;                       /* no room: keep it all */
@@ -298,7 +315,7 @@ static long mshrink(u32 p, u32 size, u32 sp)
 	if (shrink_under(p, size, sp))
 		return 0;
 	if (!blocks_has(p) || !size)
-		return __x86_trap1(0x4AL, 0L, (long)p, (long)size);
+		return g_mshrink(p, (long)size);
 	/* Would it do? Growing is refused, and this is how one finds out. */
 	if (size > block_size(p))
 		return -67;                     /* EGSBF */
@@ -317,21 +334,21 @@ static u32 mxalloc(u32 n, long mode)
 	/* ST programs may write past their blocks and never have noticed
 	 * (SLIDEANI, 16 KB): room for that behind each */
 	if (st_rez >= 0 && n != 0xFFFFFFFFu && mode < 0) {
-		r = __x86_trap1(0x48L, (long)(n + 32768));
+		r = g_malloc((long)(n + 32768));
 		if (r > 0) {
 			block_add((u32)r, n);
 			return (u32)r;
 		}
 	}
-	r = mode < 0 ? __x86_trap1(0x48L, (long)n) : __x86_trap1(0x44L, (long)n, mode);
+	r = mode < 0 || ar_lo ? g_malloc((long)n) : __x86_trap1(0x44L, (long)n, mode);
 	if (r <= 0 && late) {
 		settle();
-		r = mode < 0 ? __x86_trap1(0x48L, (long)n) : __x86_trap1(0x44L, (long)n, mode);
+		r = mode < 0 || ar_lo ? g_malloc((long)n) : __x86_trap1(0x44L, (long)n, mode);
 	}
 	if (n == 0xFFFFFFFFu) {
 		/* Spectrum 512 and 1st Word Plus take all of it, and our AES's file
 		 * selector needs some */
-		if (r > 0x180000)
+		if (r > 0x180000 && !ar_lo)
 			r -= 0x100000;
 		return (u32)r;
 	}
@@ -358,19 +375,23 @@ u32 do_gemdos(u32 a, u32 frame, int is_super)
 	case 0x48:
 		return mxalloc(rl(a), -1);
 	case 0x49:
-		return (u32)mfree(rl(a));
+		return (u32)mfree(untag(rl(a)));
 	case 0x4A:
-		return (u32)mshrink(rl(a + 2), rl(a + 6), a);
+		return (u32)mshrink(untag(rl(a + 2)), rl(a + 6), a);
 	case 0x31: {                            /* Ptermres: this process keeps all its memory */
 		u32 keep = rl(a);
 		int code = (short)rw(a + 4);
-		(void)Mshrink((void *)cur_bp, keep < 256 ? 256L : (long)keep);
+		(void)g_mshrink(cur_bp, keep < 256 ? 256L : (long)keep);
+		if (nested()) {
+			resident = 1;
+			guest_exit(code & 0xFFFF);
+		}
 		(void)__x86_trap1(0x31L, _base->p_tlen + _base->p_dlen + _base->p_blen + 256 + _stksize, (long)code);
 		return 0;
 	}
 	case 0x4B:
 		settle();
-		return pexec(rw(a), rl(a + 2), rl(a + 6), rl(a + 10));
+		return pexec(rw(a), host(rl(a + 2)), rw(a) == 4 || rw(a) == 6 ? untag(rl(a + 6)) : host(rl(a + 6)), host(rl(a + 10)));
 	case 0x4C:
 		return pterm((short)rw(a));
 	case 0x112:
@@ -396,7 +417,7 @@ u32 do_gemdos(u32 a, u32 frame, int is_super)
 			v[i] = (short)rw(a);
 			a += 2;
 		} else {
-			v[i] = (long)rl(a);
+			v[i] = (long)(c->args[i] == 'p' ? host(rl(a)) : untag(rl(a)));
 			a += 4;
 		}
 	}
@@ -414,6 +435,8 @@ u32 do_gemdos(u32 a, u32 frame, int is_super)
 	else if (fion)
 		v[1] = (long)bounce;
 	long r = trap1v(fn, v);
+	if (fn == 0x2F)
+		return guest((u32)r);
 	switch (c->post) {
 	case DTAOUT:
 		if (r == 0) {
@@ -490,9 +513,13 @@ u32 do_bios(u32 a)
 	case 1: case 8: case 9:
 		return (u32)__x86_trap13((long)fn, (long)(short)rw(a));
 	case 3:
+		if (rw(a) == 4) {               /* the keyboard's chip */
+			ikbd_byte((u8)rw(a + 2));
+			return 0;
+		}
 		return (u32)__x86_trap13(3L, (long)(short)rw(a), (long)(short)rw(a + 2));
 	case 4:                                 /* Rwabs(rw, buf, n, rec, dev[, lrec]) */
-		return (u32)__x86_trap13(4L, (long)(short)rw(a), (long)rl(a + 2), (long)(short)rw(a + 6),
+		return (u32)__x86_trap13(4L, (long)(short)rw(a), (long)host(rl(a + 2)), (long)(short)rw(a + 6),
 		                         (long)(short)rw(a + 8), (long)(short)rw(a + 10),
 		                         rw(a + 8) == 0xFFFF ? (long)rl(a + 12) : 0L);
 	case 5: {                               /* Setexc: the program's own vectors */
@@ -555,7 +582,7 @@ u32 do_xbios(u32 a)
 	case 22:
 		return (u32)__x86_trap14(22L, (long)rl(a));
 	case 34:
-		return SYSADDR(kbdv);
+		return kbdv_at;
 	case 35:
 		return (u32)__x86_trap14(35L, (long)(short)rw(a), (long)(short)rw(a + 2));
 	case 37: {                              /* Vsync: the next 50 Hz tick */
@@ -568,7 +595,7 @@ u32 do_xbios(u32 a)
 	case 33:                                /* Setprt */
 	case 0:                                 /* Initmous(type, param, vec) */
 		mouse_absolute(rw(a) == 2 ? rl(a + 2) : 0);
-		wl(SYSADDR(kbdv) + 16, rw(a) ? rl(a + 6) : SYSADDR(mousedef));
+		wl(kbdv_at + 16, rw(a) ? rl(a + 6) : SYSADDR(mousedef));
 		return 1;
 	case 13:                                /* Mfpint(n, vec) */
 		wl(4 * (64 + (rw(a) & 15u)), rl(a + 2));
@@ -589,14 +616,15 @@ u32 do_xbios(u32 a)
 		xbtimer((short)rw(a), rw(a + 2), rw(a + 4), rl(a + 6));
 		return 0;
 	case 32:                                /* Dosound: the list is bytes, the kernel reads it */
-		return (u32)__x86_trap14(32L, (long)rl(a));
+		psg_shared = 1;
+		return (u32)__x86_trap14(32L, rl(a) == 0xFFFFFFFFu ? -1L : (long)really_at(host(rl(a))));
 	case 128: case 129:                     /* the Falcon's sound */
 		return snd_there ? (u32)__x86_trap14((long)fn) : fn;
 	case 130:
 	case 133:
 		return snd_there ? (u32)__x86_trap14((long)fn, (long)(short)rw(a), (long)(short)rw(a + 2)) : fn;
 	case 131:
-		return snd_there ? (u32)__x86_trap14(131L, (long)(short)rw(a), (long)rl(a + 2), (long)rl(a + 6)) : fn;
+		return snd_there ? (u32)__x86_trap14(131L, (long)(short)rw(a), (long)really_at(host(rl(a + 2))), (long)really_at(host(rl(a + 6)))) : fn;
 	case 132:                               /* its samples are big-endian */
 		return snd_there ? (u32)__x86_trap14(132L, (long)((rw(a) & 3) | 0x100)) : fn;
 	case 135:
@@ -624,23 +652,27 @@ u32 do_xbios(u32 a)
 	case 21:                                /* Cursconf: function, rate */
 		return (u32)__x86_trap14(21L, (long)(short)rw(a), (long)(short)rw(a + 2));
 	case 1: case 12: case 15: case 18: case 20:
-	case 25: case 36: case 39:
+	case 25:                                /* Ikbdws(bytes less one, them) */
+		for (u32 i = 0; i <= rw(a); i++)
+			ikbd_byte((u8)rb(rl(a + 2) + i));
+		return 0;
+	case 36: case 39:
 	case 64:                                /* Blitmode: no blitter */
 		return 0;
 	case 8: case 9: case 19: {              /* Floprd, Flopwr, Flopver: buf, 0, dev, sector, track, side, count */
-		u32 r = (u32)__x86_trap14((long)fn, (long)rl(a), 0L, (long)(short)rw(a + 8), (long)(short)rw(a + 10),
+		u32 r = (u32)__x86_trap14((long)fn, (long)host(rl(a)), 0L, (long)(short)rw(a + 8), (long)(short)rw(a + 10),
 		                          (long)(short)rw(a + 12), (long)(short)rw(a + 14), (long)(short)rw(a + 16));
 		if (fn == 19 && rl(a))          /* the list of bad sectors: one or none, and 0 */
-			ww(rl(a), *(u16 *)rl(a));
+			ww(rl(a), *(u16 *)host(rl(a)));
 		return r;
 	}
 	case 10: {                              /* Flopfmt: buf, skew, dev, spt, track, side, interleave, magic, virgin */
 		short il = (short)rw(a + 16);
-		u32 r = (u32)__x86_trap14(10L, (long)rl(a), 0L, (long)(short)rw(a + 8), (long)(short)rw(a + 10),
+		u32 r = (u32)__x86_trap14(10L, (long)host(rl(a)), 0L, (long)(short)rw(a + 8), (long)(short)rw(a + 10),
 		                          (long)(short)rw(a + 12), (long)(short)rw(a + 14), il < 1 ? 1L : (long)il,
 		                          (long)rl(a + 18), (long)rw(a + 22));
 		if (rl(a))
-			ww(rl(a), *(u16 *)rl(a));
+			ww(rl(a), *(u16 *)host(rl(a)));
 		return r;
 	}
 	case 11:
@@ -732,6 +764,7 @@ void bridge_init(void)
 		sys.keytab[i] = __builtin_bswap32(SYSADDR(keys[0]) + 128 * i);
 	for (u32 i = 0; i < 11; i++)
 		sys.kbdv[i] = __builtin_bswap32(i == 4 ? SYSADDR(mousedef) : SYSADDR(rts));
+	kbdv_at = SYSADDR(kbdv);
 	wl(SYSADDR(md) + 4, rl(0x432));
 	wl(SYSADDR(md) + 8, rl(0x436) - rl(0x432));
 }

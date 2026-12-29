@@ -19,10 +19,19 @@
 #include <tos/gemdos.h>
 #include <tos/aes.h>
 
+unsigned long blob_move;                /* bdos/exec.c */
+
 
 bool b2_test(bool testdisk);    /* true when GEMDOS is up */
 extern bool start_watch;
 bool start_watch;               /* boot word "watch" (cpu.c) */
+
+/* A failed check ends a test's run. A PC goes on: one tick lost in a busy virtual machine is no reason not to start. */
+static void stop_in_tests(void)
+{
+	if (cmdline_has("tee") || cmdline_has("exit"))
+		arch_exit(1);
+}
 
 static int selftest(void)
 {
@@ -98,7 +107,8 @@ static void b1a_test(void)
 		__asm__ volatile("xor %%ecx, %%ecx\n\tdiv %%ecx" ::: "eax", "ecx", "edx");  /* #DE */
 	if (fails) {
 		kprintf("B1a: FAIL (%d)\n", fails);
-		arch_exit(1);
+		stop_in_tests();
+		return;
 	}
 	kputs("B1a: OK\n");
 }
@@ -221,7 +231,8 @@ static void b1b_test(void)
 
 	if (b1b_fails) {
 		kprintf("B1b: FAIL (%d)\n", b1b_fails);
-		arch_exit(1);
+		stop_in_tests();
+		return;
 	}
 	kputs("B1b: OK\n");
 
@@ -277,7 +288,8 @@ static void b1c_test(void)
 		kputs("  the PC's clock is not set\n");
 	if (fails) {
 		kprintf("B1c: FAIL (%d)\n", fails);
-		arch_exit(1);
+		stop_in_tests();
+		return;
 	}
 	kputs("B1c: OK\n");
 }
@@ -384,7 +396,8 @@ static void b1d_test(void)
 out:
 	if (b1d_fails) {
 		kprintf("B1d: FAIL (%d)\n", b1d_fails);
-		arch_exit(1);
+		stop_in_tests();
+		return;
 	}
 	kputs("B1d: OK\n");
 }
@@ -433,7 +446,7 @@ void kmain(void)
 	int fails = selftest();
 	if (fails) {
 		kprintf("B0: FAIL (%d)\n", fails);
-		arch_exit(1);
+		stop_in_tests();
 	}
 	kputs("B0: OK\n");
 

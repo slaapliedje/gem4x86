@@ -268,6 +268,8 @@ static UBYTE modifier(unsigned k)
 	return k == 0x2A ? K_LSHIFT : k == 0x36 ? K_RSHIFT : k == 0x1D ? K_CTRL : k == 0x38 ? K_ALT : 0;
 }
 
+static ULONG down_now[4];                       /* the keys held down, a bit each */
+
 void kbd_scancode(UBYTE code)
 {
 	unsigned k = code & 0x7F;
@@ -279,6 +281,10 @@ void kbd_scancode(UBYTE code)
 		if (down && has_altgr)
 			return;
 	}
+	if (down)
+		down_now[k >> 5] |= 1UL << (k & 31);
+	else
+		down_now[k >> 5] &= ~(1UL << (k & 31));
 	UBYTE m = modifier(k);
 	if (m) {
 		held = (UBYTE)(down ? held | m : held & ~m);
@@ -355,6 +361,18 @@ void kbd_client(int pid, bool add)
 		}
 	if (!add && front == pid)
 		front = 0;
+}
+
+/* Which keys are down, for program me: none if another one's screen is in front (X_VMINPUT 5) */
+void kbd_down(int me, ULONG *to);
+void kbd_down(int me, ULONG *to)
+{
+	bool see = true;
+	for (int i = 0; me && i < 8; i++)
+		if (some[i] == me)
+			see = front == me;
+	for (int i = 0; i < 4; i++)
+		to[i] = see ? down_now[i] : 0;
 }
 
 static bool any(void) { return keys.head != keys.tail; }

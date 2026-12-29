@@ -10,6 +10,7 @@
 #include <osbind.h>
 #include <mintbind.h>
 #include "user.h"
+#include <ctype.h>
 
 int screen_w = 640, screen_h = 480;
 static int vh = -1;                             /* the VDI's handle; -1: GEM is not started yet */
@@ -671,14 +672,17 @@ static int vk_of(int s, int e0)
 	}
 	return s < 0x59 ? t[s] : 0;
 }
+static int cursor_n;
+static u32 cursor_now = 0x3F00;
 static int raw_pump(void)                       /* 1: that was all there is to do */
 {
 	static u32 last, e0;
 	static const _KEYTAB *tab;
 	s32 m[3];
-	int lent = (trap_14_wll(0x560A, 0L, 0L) & 2) != 0 && find_module_("GLIDE2X.DLL");
+	int lent = (trap_14_wll(0x560A, 0L, 0L) & 2) != 0 && (dx_screen || find_module_("GLIDE2X.DLL"));
 	if (lent != raw_input) {
 		if (lent && trap_14_wll(0x5603, 1L, 0L) != 1) return 0;
+		if (lent) (void)trap_14_wll(0x5603, 4L, 0L);    /* Ctrl, Alt and Del end us, whatever we are doing */
 		if (!lent) (void)trap_14_wll(0x5603, 0L, 0L);
 		raw_input = lent;
 		memset(down, 0, sizeof down);
@@ -692,6 +696,7 @@ static int raw_pump(void)                       /* 1: that was all there is to d
 		u32 lp = (u32)s << 16 | e0 << 24 | 1;
 		if (!up && !e0 && tab) ch = (down[0x10] ? tab->shift : down[0x14] & 2 ? tab->caps : tab->unshift)[s];
 		if (v == 13) ch = 13;
+		dx_key(s, (int)e0, up);
 		e0 = 0;
 		if (!v || !t) continue;
 		int again = down[v] & 1, alt = down[0x12] & 1;
@@ -705,14 +710,18 @@ static int raw_pump(void)                       /* 1: that was all there is to d
 	}
 	if (trap_14_wll(0x5603, 3L, (long)m) == 1 && (m[0] || m[1] || (m[2] & 3) != mb)) {
 		int x = mx + m[0], y = my + m[1];
+		dx_mouse(m[0], m[1], 0, mb, m[2] & 3);
 		x = x < 0 ? 0 : x >= screen_w ? screen_w - 1 : x, y = y < 0 ? 0 : y >= screen_h ? screen_h - 1 : y;
 		mouse(x, y, m[2] & 3);
 	}
+	if (dx_screen) dx_arrow(mx, my, cursor_n >= 0 && cursor_now);
 	if (ticks() - last < 500) return 1;
 	last = ticks();
 	return 0;                                       /* now and then GEM is heard as well */
 }
 
+static void pump(u32 wait);
+void input_now(void) { pump(0); }
 /* What has happened since; or wait for something, at most so many ms */
 static void pump(u32 wait)
 {
@@ -1012,13 +1021,14 @@ static const u8 *res(u32 inst, u32 type, const char *name, u32 *size)
 		for (i = 0; i < n; i++) {
 			u32 id = r32(d + 16 + 8 * i);
 			if (level == 2) break;
-			if (level == 0 || (u32)name < 65536) {
-				if (id == (level ? (u32)name : type)) break;
+			const char *w = level ? name : (const char *)type;
+			if ((u32)w < 65536) {
+				if (id == (u32)w) break;
 			} else if (id >> 31) {
 				const u8 *s = t + (id & 0x7FFFFFFF);
-				size_t l = strlen(name), k = 0;
+				size_t l = strlen(w), k = 0;
 				if (r16(s) == l) {
-					while (k < l && (r16(s + 2 + 2 * k) | 32) == ((u8)name[k] | 32)) k++;
+					while (k < l && (r16(s + 2 + 2 * k) | 32) == ((u8)w[k] | 32)) k++;
 					if (k == l) break;
 				}
 			}
@@ -1030,6 +1040,7 @@ static const u8 *res(u32 inst, u32 type, const char *name, u32 *size)
 	return b + r32(t + at);
 }
 
+const u8 *resource(u32 inst, u32 type, const char *name, u32 *size) { return res(inst, type, name, size); }
 static const u8 *res_text(const u8 *p, char *to, int room)      /* a name in a template: text, or FFFF and a number */
 {
 	int n = 0;
@@ -1371,8 +1382,8 @@ W static int MapWindowPoints(u32 from, u32 to, s32 *p, u32 n)
 W static u32 SetCursorPos(int x, int y) { mx = x, my = y; return 1; }           /* (GEM's pointer stays where the hand has it) */
 W static int ShowCursor(u32 yes)
 {
-	static int n;
-	n += yes ? 1 : -1;
+	int n = cursor_n += yes ? 1 : -1;
+	if (dx_screen) dx_arrow(mx, my, cursor_n >= 0 && cursor_now);
 	if (vh >= 0 && ((yes && n == 0) || (!yes && n == -1))) graf_mouse(yes ? M_ON : M_OFF, NULL);
 	return n;
 }
@@ -1621,16 +1632,16 @@ W static u32 LoadIconA(u32 inst, const char *n) { u32 r = image(inst, n, 14); re
 W static u32 LoadCursorA(u32 inst, const char *n) { u32 r = image(inst, n, 12); return r ? r : 0x3F00 | ((u32)n & 0xFF); }
 W static u32 SetCursor(u32 c)
 {
-	static u32 now;
 	static const struct { u8 id; short form; } f[] = { { 0x02, BUSYBEE }, { 0x01, TEXT_CRSR }, { 0x03, THIN_CROSS }, { 0x89, POINT_HAND } };
-	u32 was = now;
+	u32 was = cursor_now;
 	short g = ARROW;
-	now = c;
+	cursor_now = c;
 	for (unsigned i = 0; i < sizeof f / sizeof *f; i++) if (c >> 8 == 0x3F && (c & 0xFF) == f[i].id) g = f[i].form;
 	if (vh >= 0 && was != c) graf_mouse(g, NULL);
 	return was;
 }
-W static u32 LoadBitmapA(u32 inst, const char *n) { (void)inst, (void)n; return 0; }
+W static u32 LoadImageA(u32 inst, const char *n, u32 kind, int w, int h, u32 how);
+W static u32 LoadBitmapA(u32 inst, const char *n) { return inst ? LoadImageA(inst, n, 0, 0, 0, 0) : 0; }
 W static u32 GetIconInfo(u32 i, u32 *o) { (void)i; memset(o, 0, 20); return 0; }
 W static u32 DrawIcon(u32 dc, int x, int y, u32 i) { struct dc *d = dc_get(dc); if (d) icon_draw(d, x, y, i, 32, 32); return 1; }
 W static u32 DrawFocusRect(u32 dc, const struct rect *r)        /* dotted, and gone when it is drawn again */
@@ -1734,7 +1745,331 @@ W static u32 SetWindowWord(u32 h, int i, u32 v)
 W static u32 SetRect(s32 *r, s32 a, s32 b, s32 c, s32 d) { r[0] = a, r[1] = b, r[2] = c, r[3] = d; return 1; }
 W static u32 OemToCharA(const char *s, char *to) { memmove(to, s, strlen(s) + 1); return 1; }
 W static u32 OemToCharBuffA(const char *s, char *to, u32 n) { memmove(to, s, n); return 1; }
+W static u32 GetClassInfoA(u32 inst, const char *n, u32 *o)
+{
+	u32 x[12];
+	if (!GetClassInfoExA(inst, n, x)) return 0;
+	o[0] = x[1], o[1] = x[2], o[2] = x[3], o[3] = x[4], o[4] = x[5], o[5] = x[6], o[6] = x[7], o[7] = x[8], o[8] = x[9], o[9] = x[10];
+	return 1;
+}
+/* IMAGE_BITMAP, ICON, CURSOR; from the program, or from a file (0x10) */
+W static u32 LoadImageA(u32 inst, const char *n, u32 kind, int w, int h, u32 how)
+{
+	(void)w, (void)h;
+	if (kind == 1) return LoadIconA(inst, n);
+	if (kind == 2) return LoadCursorA(inst, n);
+	u8 *file = NULL;
+	const u8 *b;
+	if (how & 0x10) {
+		long f = Fopen(n, 0), size = f < 0 ? 0 : Fseek(0, (short)f, 2);
+		if (f < 0) return fail(2);
+		if (size > 54 && (file = malloc((size_t)size + 4))) (void)Fseek(0, (short)f, 0), (void)Fread((short)f, size, file);
+		(void)Fclose((short)f);
+		if (!file || r16(file) != 0x4D42) { free(file); return fail(13); }
+		b = file + 14;
+	} else if (!(b = res(inst, 2, n, NULL))) return fail(1812);
+	u32 bpp = r16(b + 14), used = r32(b + 32), pal = bpp > 8 ? r32(b + 16) == 3 ? 12 : 0 : 4 * (used ? used : 1u << bpp);
+	u32 r = CreateDIBitmap(0, b, 4, file ? file + r32(file + 10) : b + r32(b) + pal, b, 0);
+	free(file);
+	return r;
+}
+W static u32 SetWindowRgn(u32 h, u32 rgn, u32 draw) { (void)rgn, (void)draw; return wnd_get(h) != NULL; }      /* (a window stays a rectangle) */
+W static u32 InflateRect(s32 *r, s32 x, s32 y) { r[0] -= x, r[1] -= y, r[2] += x, r[3] += y; return 1; }
+W static u32 FrameRect(u32 dc, const struct rect *r, u32 b)
+{
+	struct dc *d = dc_get(dc);
+	if (!d) return 0;
+	struct rect e[4] = { { r->l, r->t, r->r, r->t + 1 }, { r->l, r->b - 1, r->r, r->b }, { r->l, r->t, r->l + 1, r->b }, { r->r - 1, r->t, r->r, r->b } };
+	for (int i = 0; i < 4; i++) brush_fill(d, &e[i], b);
+	return 1;
+}
+/* DDE: nobody answers (the Program Manager, whom installers ask for their icons, is not there) */
+W static u32 dde1(u32 a) { (void)a; return 0; }
+W static u32 dde2(u32 a, u32 b) { (void)a, (void)b; return 0; }
+W static u32 dde3(u32 a, u32 b, u32 c) { (void)a, (void)b, (void)c; return 0; }
+W static u32 dde4(u32 a, u32 b, u32 c, u32 d) { (void)a, (void)b, (void)c, (void)d; return 0; }
+W static u32 dde5(u32 a, u32 b, u32 c, u32 d, u32 e) { (void)a, (void)b, (void)c, (void)d, (void)e; return 0; }
+W static u32 dde8(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f, u32 g, u32 h) { (void)a, (void)b, (void)c, (void)d, (void)e, (void)f, (void)g, (void)h; return 0; }
+W static u32 DdeInitializeA(u32 *id, u32 fn, u32 how, u32 z) { (void)fn, (void)how, (void)z; if (id) *id = 1; return 0; }
+W static u32 DdeGetLastError(u32 id) { (void)id; return 0x400A; }       /* no conversation */
+W static u32 IsCharAlphaNumericA(u32 c) { c &= 255; return isalnum((int)c) || c >= 0xC0; }
+W static u32 IsCharAlphaA(u32 c) { c &= 255; return isalpha((int)c) || c >= 0xC0; }
+W static u32 MapDialogRect(u32 h, struct rect *r)
+{
+	struct wnd *w = wnd_get(h);
+	if (!w) return 0;
+	const struct font *f = font_of(DLG(w)->font);
+	int ux = 6, uy = f->h - 1;
+	r->l = r->l * ux / 4, r->r = r->r * ux / 4, r->t = r->t * uy / 8, r->b = r->b * uy / 8;
+	return 1;
+}
+W static int LoadStringA(u32 inst, u32 id, char *to, int room)
+{
+	const u8 *p = res(inst, 6, (const char *)((id >> 4 & 0xFFF) + 1), NULL);
+	if (room < 1) return 0;
+	to[0] = 0;
+	if (!p) return 0;
+	for (u32 i = 0; i < (id & 15); i++) p += 2 + 2 * r16(p);
+	int n = r16(p), k = 0;
+	for (; k < n && k + 1 < room; k++) to[k] = r16(p + 2 + 2 * k) < 256 ? (char)r16(p + 2 + 2 * k) : '?';
+	to[k] = 0;
+	return k;
+}
+W static u32 MessageBoxExA(u32 parent, const char *text, const char *title, u32 how, u32 lang) { (void)lang; return MessageBoxA(parent, text, title, how); }
+W static const char *CharNextA(const char *s) { return *s ? s + 1 : s; }
+W static const char *CharPrevA(const char *b, const char *s) { return s > b ? s - 1 : s; }
+W static u32 OffsetRect(s32 *r, int x, int y) { r[0] += x, r[2] += x, r[1] += y, r[3] += y; return 1; }
+W static u32 IntersectRect(struct rect *to, const struct rect *a, const struct rect *b)
+{
+	struct rect r = *a;
+	int some = rect_and(&r, b);
+	*to = some ? r : (struct rect){ 0, 0, 0, 0 };
+	return (u32)some;
+}
+W static u32 PtInRect(const struct rect *r, int x, int y) { return x >= r->l && x < r->r && y >= r->t && y < r->b; }
+W static u32 CharUpperA(u32 s)
+{
+	if (s < 65536) return (u32)toupper((int)(s & 255));
+	for (u8 *p = (u8 *)s; *p; p++) *p = (u8)toupper(*p);
+	return s;
+}
+W static u32 CharLowerA(u32 s)
+{
+	if (s < 65536) return (u32)tolower((int)(s & 255));
+	for (u8 *p = (u8 *)s; *p; p++) *p = (u8)tolower(*p);
+	return s;
+}
+/* OPENFILENAME by the file selector of the desktop */
+static u32 ask_file(u8 *o, const char *title)
+{
+	char path[300], name[260] = "";
+	char *file = (char *)r32(o + 28), *cut;
+	const char *dir = (const char *)r32(o + 44), *t = (const char *)r32(o + 48);
+	short ok = 0;
+	if (r32(o + 32) < 2 || !file) return 0;
+	gem_start();
+	if (file[0]) snprintf(name, sizeof name, "%s", strrchr(file, 92) ? strrchr(file, 92) + 1 : file);
+	if (dir && *dir) snprintf(path, sizeof path, "%s%s*.*", dir, dir[strlen(dir) - 1] == '\\' ? "" : "\\");
+	else path[0] = (char)('A' + Dgetdrv()), path[1] = ':', (void)Dgetpath(path + 2, 0), strcat(path, "\\*.*");
+	if (!fsel_exinput(path, name, &ok, t && *t ? t : title) || !ok || !name[0]) return 0;
+	if ((cut = strrchr(path, '\\'))) cut[1] = 0;
+	if (strlen(path) + strlen(name) >= r32(o + 32)) return 0;
+	sprintf(file, "%s%s", path, name);
+	*(u16 *)(void *)(o + 56) = (u16)strlen(path);
+	return 1;
+}
+/* The windows for files of Windows 3.1, when the program brings its own template and a hook: it does what it likes with
+ * them (installers: choose a folder), and counts on the lists being filled: 1121 the folders, 1137 the drives,
+ * 1088 where we are. */
+static char od_path[270];
+static u8 *od;
+static void od_fill(u32 h)
+{
+	char *n, line[270];
+	int up = 0;
+	(void)Dsetdrv(toupper(od_path[0]) - 'A');     /* the hook asks for the current folder, as it was then */
+	(void)Dsetpath(od_path + 2);
+	int k = list_folders(od_path, &n);
+	u32 l = GetDlgItem(h, 1121), c = GetDlgItem(h, 1137);
+	SendMessageA(l, 0x184, 0, 0);
+	for (const char *p = od_path; *p; ) {           /* the way here */
+		const char *e = strchr(p, '\\');
+		int len = e ? (int)(e - p) + (p == od_path) : (int)strlen(p);
+		if (!len) break;
+		sprintf(line, "%*s%.*s", up, "", len, p);
+		SendMessageA(l, 0x181, INVALID, (u32)line);
+		up++;
+		if (!e) break;
+		p = e + 1;
+	}
+	for (int i = 0; i < k; i++) {
+		sprintf(line, "%*s%s", up, "", n + 128 * i);
+		SendMessageA(l, 0x181, INVALID, (u32)line);
+	}
+	free(n);
+	SendMessageA(l, 0x186, (u32)(up - 1), 0);
+	SendMessageA(c, 0x14B, 0, 0);
+	u32 m = (u32)Drvmap(), at = 0, sel = 0;
+	for (int i = 0; i < 26; i++) {
+		if (!(m >> i & 1)) continue;
+		sprintf(line, "%c:", 'a' + i);
+		if (i == toupper(od_path[0]) - 'A') sel = at;
+		SendMessageA(c, 0x143, 0, (u32)line);
+		at++;
+	}
+	SendMessageA(c, 0x14E, sel, 0);
+	strcpy(line, od_path);
+	if (strlen(line) > 3) line[strlen(line) - 1] = 0;
+	SetWindowTextA(GetDlgItem(h, 1088), line);
+}
+W static u32 od_proc(u32 h, u32 msg, u32 wp, u32 lp)
+{
+	if (msg == 0x110) od = (u8 *)lp, od_fill(h);
+	u32 r = callw(r32(od + 68), 4, h, msg, wp, lp);
+	if (r || msg == 0x110) return r;
+	u32 id = wp & 0xFFFF, code = wp >> 16;
+	char line[270];
+	if (msg == 0x2C) { ((u32 *)lp)[4] = 14; return 1; }
+	if (msg == 0x2B) {                              /* its lists are drawn by their owner */
+		u32 *d = (u32 *)lp;
+		struct dc *dc = dc_get(d[6]);
+		struct rect a = { (s32)d[7], (s32)d[8], (s32)d[9], (s32)d[10] };
+		if (!dc) return 1;
+		fill(dc, a.l, a.t, a.r, a.b, sys_color(d[4] & 1 ? 13 : 5));
+		if (d[2] == INVALID) return 1;
+		line[0] = 0;
+		SendMessageA(d[5], d[1] == 1137 ? 0x148 : 0x189, d[2], (u32)line);
+		int in = 0;
+		while (line[in] == ' ' && d[1] == 1121) in++;
+		dc->text = sys_color(d[4] & 1 ? 14 : 8), dc->opaque = 0;
+		text_out(dc, a.l + 3 + 8 * in, a.t, line + in, (int)strlen(line + in), font_of(dc->font));
+		return 1;
+	}
+	if (msg != 0x111) return 0;
+	if (id == 1121 && code == 2) {                  /* a double click: into that folder */
+		int i = (int)SendMessageA(lp, 0x188, 0, 0), up = 0;
+		if (i < 0) return 1;
+		SendMessageA(lp, 0x189, (u32)i, (u32)line);
+		for (const char *p = od_path; *p; p++) up += *p == '\\';
+		if (i < up) {
+			char *p = od_path;
+			for (int k = 0; k <= i; k++) p = strchr(p, '\\') + 1;
+			*p = 0;
+		} else if (strlen(od_path) + strlen(line) < sizeof od_path - 2) {
+			strcat(od_path, line + strspn(line, " "));
+			strcat(od_path, "\\");
+		}
+		od_fill(h);
+		return 1;
+	}
+	if (id == 1137 && code == 1) {
+		SendMessageA(lp, 0x148, SendMessageA(lp, 0x147, 0, 0), (u32)line);
+		sprintf(od_path, "%c:\\", toupper(line[0]));
+		od_fill(h);
+		return 1;
+	}
+	if (id == 2 && code < 2) { EndDialog(h, 0); return 1; }
+	if (id == 1 && code < 2) {
+		char name[270] = "", *file = (char *)r32(od + 28);
+		GetWindowTextA(GetDlgItem(h, 1152), name, sizeof name);
+		if (!name[0] || !file || strlen(name) + strlen(od_path) >= r32(od + 32)) return 1;
+		sprintf(file, "%s%s", strchr(name, ':') ? "" : od_path, name);
+		EndDialog(h, 1);
+		return 1;
+	}
+	return 0;
+}
+static int old_dialog(u8 *o, u32 *r)
+{
+	const u8 *t = r32(o + 52) & 0x40 && r32(o + 68) && !(r32(o + 52) & 0x80000) ? res(r32(o + 8), 5, (const char *)r32(o + 72), NULL) : NULL;
+	const char *dir = (const char *)r32(o + 44);
+	if (!t) return 0;
+	char full[270];
+	od = o;
+	if (dir && dir[0] && dir[1] == ':') snprintf(full, sizeof full - 1, "%s", dir);
+	else full[0] = (char)('A' + Dgetdrv()), full[1] = ':', (void)Dgetpath(full + 2, 0);
+	if (!full[2] || full[strlen(full) - 1] != '\\') strcat(full, "\\");
+	strcpy(od_path, full);
+	struct wnd *w = make_dialog(r32(o + 8), t, wnd_get(r32(o + 4)), (u32)od_proc, (u32)o);
+	char was[270];
+	was[0] = (char)('A' + Dgetdrv()), was[1] = ':', (void)Dgetpath(was + 2, 0);
+	*r = w ? (u32)modal(w) : 0;
+	if (r32(o + 52) & 8 || !*r) (void)Dsetdrv(was[0] - 'A'), (void)Dsetpath(was[2] ? was + 2 : "\\");
+	return 1;
+}
+W u32 GetOpenFileNameA(u8 *o) { u32 r; return old_dialog(o, &r) ? r : ask_file(o, "Open"); }
+W u32 GetSaveFileNameA(u8 *o) { u32 r; return old_dialog(o, &r) ? r : ask_file(o, "Save as"); }
+/* Hooks: nobody else is there to be listened to */
+W static u32 SetWindowsHookExA(int kind, u32 fn, u32 inst, u32 tid) { (void)fn, (void)inst, (void)tid; return 0x5000u + (u32)kind; }
+W static u32 UnhookWindowsHookEx(u32 h) { (void)h; return 1; }
+W static u32 CallNextHookEx(u32 h, int c, u32 w, u32 l) { (void)h, (void)c, (void)w, (void)l; return 0; }
+W static u32 UnregisterClassA(const char *n, u32 inst) { (void)n, (void)inst; return 1; }
+W static u32 SetRectEmpty(s32 *r) { memset(r, 0, 16); return 1; }
+W static u32 IsRectEmpty(const s32 *r) { return r[0] >= r[2] || r[1] >= r[3]; }
+W static u32 CopyRect(s32 *a, const s32 *b) { memcpy(a, b, 16); return 1; }
+W static u32 EqualRect(const s32 *a, const s32 *b) { return !memcmp(a, b, 16); }
+W static u32 UnionRect(s32 *o, const s32 *a, const s32 *b)
+{
+	s32 r[4];
+	if (IsRectEmpty(a)) memcpy(r, b, 16);
+	else if (IsRectEmpty(b)) memcpy(r, a, 16);
+	else for (int i = 0; i < 4; i++) r[i] = i < 2 ? a[i] < b[i] ? a[i] : b[i] : a[i] > b[i] ? a[i] : b[i];
+	memcpy(o, r, 16);
+	return !IsRectEmpty(o);
+}
+W static u32 SubtractRect(struct rect *o, const struct rect *a, const struct rect *b)
+{
+	struct rect r = *a, x = *a;
+	if (rect_and(&x, b)) {                          /* only where a rectangle is left */
+		if (x.t <= r.t && x.b >= r.b) { if (x.l <= r.l) r.l = x.r; else if (x.r >= r.r) r.r = x.l; }
+		else if (x.l <= r.l && x.r >= r.r) { if (x.t <= r.t) r.t = x.b; else if (x.b >= r.b) r.b = x.t; }
+	}
+	if (r.l >= r.r || r.t >= r.b) r = (struct rect){ 0, 0, 0, 0 };
+	*o = r;
+	return r.r != 0;
+}
+W static u32 GetWindowPlacement(u32 h, u32 *p)
+{
+	s32 r[4];
+	if (!GetWindowRect(h, (void *)r)) return 0;
+	p[1] = 0, p[2] = IsWindowVisible(h) ? 1 : 0, p[3] = p[4] = p[5] = p[6] = INVALID;
+	memcpy(p + 7, r, 16);
+	return 1;
+}
+W static u32 SetWindowPlacement(u32 h, const s32 *p) { return SetWindowPos(h, 0, p[7], p[8], p[9] - p[7], p[10] - p[8], 0x14) && (ShowWindow(h, (u32)p[2]), 1); }
+W static u32 VkKeyScanA(u32 c)
+{
+	c &= 255;
+	if (c >= 'a' && c <= 'z') return c - 32;
+	if (c >= 'A' && c <= 'Z') return c | 0x100;
+	if (c == ' ' || (c >= '0' && c <= '9') || c == 13 || c == 9 || c == 27 || c == 8) return c;
+	return INVALID;
+}
+W static u32 CreateDialogIndirectParamA(u32 inst, const u8 *t, u32 parent, u32 proc, u32 param) { struct wnd *w = t ? make_dialog(inst, t, wnd_get(parent), proc, param) : NULL; return w ? w->h : 0; }
+W static u32 CharUpperBuffA(char *s, u32 n) { for (u32 i = 0; i < n; i++) s[i] = (char)toupper((u8)s[i]); return n; }
+W static u32 CharToOemA(const char *s, char *to) { memmove(to, s, strlen(s) + 1); return 1; }
+W static u32 EnumWindows(u32 fn, u32 lp)
+{
+	u32 l[64];
+	int n = 0;
+	for (struct wnd *w = tops; w && n < 64; w = w->next) l[n++] = w->h;
+	for (int i = 0; i < n; i++) if (wnd_get(l[i]) && !callw(fn, 2, l[i], lp)) return 0;
+	return 1;
+}
+W static u32 GetWindowDC(u32 h) { return GetDC(h); }
+W static u32 RedrawWindow(u32 h, const struct rect *r, u32 rgn, u32 how) { (void)rgn; InvalidateRect(h, r, how & 4); if (how & 0x100) UpdateWindow(h); return 1; }
+W static u32 ScrollWindow(u32 h, int x, int y, const void *r, const void *c) { (void)x, (void)y, (void)r, (void)c; return InvalidateRect(h, NULL, 1); }
+W static u32 IsDlgButtonChecked(u32 h, u32 id) { return SendDlgItemMessageA(h, id, 0xF0, 0, 0); }
+W static u32 CheckDlgButton(u32 h, u32 id, u32 on) { (void)SendDlgItemMessageA(h, id, 0xF1, on, 0); return 1; }
+W static u32 CheckRadioButton(u32 h, u32 a, u32 z, u32 id) { for (u32 i = a; i <= z; i++) (void)CheckDlgButton(h, i, i == id); return 1; }
+W static u32 EnumThreadWindows(u32 tid, u32 fn, u32 lp)
+{
+	u32 l[64];
+	int n = 0;
+	for (struct wnd *w = tops; w && n < 64; w = w->next) if (w->tid == tid) l[n++] = w->h;
+	for (int i = 0; i < n; i++) if (wnd_get(l[i]) && !callw(fn, 2, l[i], lp)) return 0;
+	return 1;
+}
+W static u32 InvertRect(u32 dc, const struct rect *r)
+{
+	struct dc *d = dc_get(dc);
+	if (!d) return 0;
+	struct rect a = { r->l + d->ox, r->t + d->oy, r->r + d->ox, r->b + d->oy };
+	if (!rect_and(&a, &d->clip)) return 1;
+	for (int y = a.t; y < a.b; y++) for (int x = a.l; x < a.r; x++) d->s->px[y * d->s->w + x] ^= 0xFFFF;
+	touch(d->s, &a);
+	return 1;
+}
+W static u32 IsChild(u32 p, u32 c) { struct wnd *w = wnd_get(c); while (w && w->parent) { w = w->parent; if (w->h == p) return 1; } return 0; }
 struct fn user32_fns[] = {
+	F(EnumThreadWindows), F(InvertRect), F(IsChild),
+	F(VkKeyScanA), F(CreateDialogIndirectParamA), F(CharUpperBuffA), F(CharToOemA), F(EnumWindows), F(GetWindowDC), F(RedrawWindow), F(ScrollWindow), F(IsDlgButtonChecked), F(CheckDlgButton), F(CheckRadioButton),
+	{ "SetScrollInfo", dde4 }, { "GetScrollInfo", dde3 }, { "ShowScrollBar", dde3 }, { "SetScrollRange", dde5 }, { "SetScrollPos", dde4 }, { "GetScrollPos", dde2 }, { "ModifyMenuA", dde5 }, { "GetMenuStringA", dde5 }, { "LoadAcceleratorsA", dde2 }, { "TranslateAcceleratorA", dde3 },
+	F(SetRectEmpty), F(IsRectEmpty), F(CopyRect), F(EqualRect), F(UnionRect), F(SubtractRect), F(GetWindowPlacement), F(SetWindowPlacement),
+	F(SetWindowsHookExA), F(UnhookWindowsHookEx), F(CallNextHookEx), F(UnregisterClassA),
+	F(DdeInitializeA), F(DdeGetLastError), { "DdeUninitialize", dde1 }, { "DdeFreeDataHandle", dde1 }, { "DdeDisconnect", dde1 }, { "DdeFreeStringHandle", dde2 }, { "DdeCreateStringHandleA", dde3 }, { "DdeConnect", dde4 }, { "DdeGetData", dde4 },
+	{ "DdeClientTransaction", dde8 }, F(IsCharAlphaNumericA), F(IsCharAlphaA), F(MapDialogRect), F(LoadStringA), F(MessageBoxExA), F(CharNextA), F(CharPrevA), F(OffsetRect), F(IntersectRect), F(PtInRect), F(CharUpperA), F(CharLowerA),
+	{ "LockWindowUpdate", dde1 }, { "GetSystemMenu", dde2 }, { "EnableMenuItem", dde3 }, { "DestroyIcon", dde1 }, { "DestroyCursor", dde1 },
 	F(PeekMessageA), F(GetMessageA), F(TranslateMessage), F(DispatchMessageA), F(PostMessageA), F(PostQuitMessage), F(SendMessageA), F(CallWindowProcA), F(RegisterWindowMessageA),
 	F(DialogBoxIndirectParamA), F(SetDlgItemTextA), F(GetDlgItemTextA), F(SendDlgItemMessageA), F(GetLastActivePopup), F(GetTopWindow), F(GetWindowWord), F(SetWindowWord),
 	F(SetRect), F(OemToCharA), F(OemToCharBuffA), F(SetTimer), F(KillTimer), F(DefWindowProcA), F(DefDlgProcA), F(IsDialogMessageA), F(DialogBoxParamA), F(CreateDialogParamA), F(EndDialog), F(MessageBoxA), F(MessageBoxW), F(RegisterClassA), F(FindWindowExA), F(FindWindowA), F(SetPropA), F(GetPropA), F(RemovePropA), F(WaitMessage), F(GetWindowThreadProcessId), F(BringWindowToTop), F(IsWindowEnabled), F(GetForegroundWindow),
@@ -1744,7 +2079,7 @@ struct fn user32_fns[] = {
 	F(GetClassInfoExA), F(CreateWindowExA), F(DestroyWindow), F(ShowWindow), F(UpdateWindow), F(MoveWindow), F(SetWindowPos), F(InvalidateRect), F(GetUpdateRect), F(GetClientRect),
 	F(GetWindowRect), F(AdjustWindowRect), F(ClientToScreen), F(ScreenToClient), F(BeginPaint), F(EndPaint), F(GetDC), F(ReleaseDC), F(GetWindowLongA), F(SetWindowLongA),
 	F(GetClassLongA), F(SetClassLongA), F(GetDlgItem), F(EnumChildWindows), F(EnableWindow), F(SetFocus), F(GetFocus), F(GetActiveWindow), F(SetForegroundWindow), F(GetDesktopWindow),
-	F(SetCapture), F(ReleaseCapture), F(GetCapture), F(GetParent), F(IsWindow), F(GetCursorPos), F(GetKeyState), F(GetSystemMetrics), F(LoadIconA), F(LoadCursorA), F(LoadBitmapA),
+	F(SetCapture), F(ReleaseCapture), F(GetCapture), F(GetParent), F(IsWindow), F(GetCursorPos), F(GetKeyState), F(GetSystemMetrics), F(LoadIconA), F(LoadCursorA), F(LoadBitmapA), F(GetClassInfoA), F(LoadImageA), F(SetWindowRgn), F(InflateRect), F(FrameRect),
 	F(SetCursor), F(GetIconInfo), F(DrawIcon), F(DrawFocusRect), F(FillRect), F(DrawTextA), F(DrawTextExA), F(DrawEdge), F(DrawFrameControl), F(GetSysColor), F(GetSysColorBrush), F(SetWindowTextA),
 	F(GetWindowTextA), F(GetWindowTextLengthA), F(IsZoomed),
 	{ "DefMDIChildProcA", DefWindowProcA }, { "CheckMenuItem", z3 }, { "GetMenuItemCount", z1 }, { "GetMenuItemInfoA", z4 }, { "GetMenuState", z3 }, { "GetSubMenu", z2 },

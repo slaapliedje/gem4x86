@@ -16,6 +16,7 @@ bool scr_lent_to(int pid);              /* vmio.c */
 static const struct pcidev *card;
 static ULONG ports;
 static int owner = -1;
+static ULONG times;                     /* how often it was taken */
 
 static bool take(struct glide_card *g)
 {
@@ -32,6 +33,8 @@ static bool take(struct glide_card *g)
 	}
 	if (!card || (owner >= 0 && owner != x86_curpid()))
 		return false;
+	if (owner < 0)
+		times = (times + 1) & 0xFFFFFF;
 	owner = x86_curpid();
 	g->id = (ULONG)card->device << 16 | card->vendor;
 	g->where = (ULONG)card->bus << 8 | (ULONG)card->dev << 3 | card->fn;
@@ -64,6 +67,8 @@ LONG glide_xbios(LONG op, ULONG a, ULONG b)
 		return !(a & 3) && a >= sv.membot && a <= sv.phystop - sizeof *g && g->size == (LONG)sizeof *g &&
 		       scr_lent_to(x86_curpid()) && take(g);
 	}
+	if (op == 3)
+		return (LONG)(times << 1) | (owner >= 0);
 	if (owner < 0 || owner != x86_curpid())
 		return 0;
 	if (op == 2) {

@@ -265,6 +265,8 @@ static void vpage(ULONG v, pte_t to)
 #endif
 }
 
+bool arch_in_window(unsigned long v);
+bool arch_in_window(unsigned long v) { return v >= 0x400000 && v < vwin_end; }
 bool arch_vmap_ok(unsigned long v, unsigned long n);
 bool arch_vmap_ok(unsigned long v, unsigned long n)
 {

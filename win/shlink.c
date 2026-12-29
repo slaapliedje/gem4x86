@@ -115,9 +115,11 @@ static const void *const v_link[] = { l_query, l_add, l_release, GetPath, GetIDL
 	GetHotkey, SetHotkey, GetShowCmd, SetShowCmd, GetIconLocation, SetIconLocation, SetRelativePath, Resolve, SetPath };
 static const void *const v_file[] = { f_query, f_add, f_release, GetClassID, IsDirty, Load, Save, SaveCompleted, GetCurFile };
 
+u32 dx_class(const void *id, void **to);          /* dx.c */
 W u32 CoCreateInstance(const u32 *cls, void *outer, u32 how, const u32 *iid, void **to);
 W u32 CoCreateInstance(const u32 *cls, void *outer, u32 how, const u32 *iid, void **to)
 {
+	if (dx_class(cls, to)) return 0;
 	(void)how;
 	*to = NULL;
 	if (outer || memcmp(cls, clsid, 16)) {

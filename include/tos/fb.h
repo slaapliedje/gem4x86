@@ -31,6 +31,10 @@ struct fb_accel {
 		     uint32_t fg, uint32_t bg, bool transparent, bool xor_it);
 };
 extern struct fb_accel fb_accel;
+
+/* X_SCALE (tos/vm86.h): */
+extern ULONG fb_small;          /* where it is, from fb.base; 0: there is none */
+bool tdfx_double(ULONG from, ULONG to, ULONG pitch, int y, int h);
 extern ULONG fb_mem;            /* bytes from fb.base on in the card's memory that programs may use; 0: only the
                                  * display's */
 

@@ -3239,6 +3239,9 @@ static void menu_select(WORD title, WORD item)
             if (bs) bs[1] = 0;
             ws = choose_workspace();
             if (ws >= 0) launch(dir, sp_file, ws);
+            /* the next time: the same folder, and no name in the way */
+            if (strlen(dir) < sizeof sp_path - 4) strcat(strcpy(sp_path, dir), "*.*");
+            sp_file[0] = 0;
         }
     } else if (item == mi_file + F_CLOSE && w) {
         if (strlen(w->path) > 3) {

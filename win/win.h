@@ -98,5 +98,8 @@ void trouble(const char *fmt, ...) __attribute__((format(printf, 1, 2), noreturn
 void note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));                  /* for the log */
 u32 ticks(void);                                /* milliseconds */
 int callw(u32 fn, int n, ...);                  /* a stdcall function of the program with n words */
-int run_program(const char *f, const char *args, const char *dir);       /* kernel32.c */
+int run_program(const char *f, const char *args, const char *dir, u32 *process);  /* kernel32.c */
+const u8 *resource(u32 inst, u32 type, const char *name, u32 *size);       /* user32.c; a type with a name: its address */
+char roomy_drive(void);                         /* kernel32.c */
+int list_folders(const char *path, char **names);        /* kernel32.c: 128 bytes each */
 #endif

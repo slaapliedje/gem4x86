@@ -4,6 +4,14 @@
 #include "gdi.h"
 
 struct cls { struct cls *next; char name[64]; u32 style, proc, extra, inst, icon, cursor, brush, menu, icon2; };
+int sound_open(u32 rate, u8 **ring, u32 *size); /* wave.c */
+u32 sound_at(void);
+void sound_close(void);
+void input_now(void);                           /* user32.c: what keyboard and mouse did is taken in */
+extern int dx_screen;                           /* dx.c */
+void dx_key(int scan, int e0, int up);
+void dx_mouse(int x, int y, int z, int was, int is);
+void dx_arrow(int x, int y, int on);
 struct wnd {
 	struct wnd *parent, *child, *next;      /* next: the one behind it */
 	struct wnd *owner;

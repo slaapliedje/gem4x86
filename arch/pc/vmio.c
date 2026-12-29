@@ -13,6 +13,7 @@
 #include "io.h"
 
 int x86_curpid(void);
+void kbd_down(int me, ULONG *to);        /* kernel/kbd.c */
 void pc_keys_up(void);                  /* pc.c: forget what is held down */
 
 extern const struct { ULONG fb[5]; UBYTE font[9728]; } vesa_fb;         /* vesablob.S */
@@ -29,10 +30,17 @@ static volatile int head, tail;
 static LONG dx, dy, buttons;
 
 bool raw_key(UBYTE code, bool e0, bool released);
+static bool guard;                      /* its owner wants us to watch for Ctrl, Alt and Del (X_VMINPUT 4) */
+bool scr_end(void);
 bool raw_key(UBYTE code, bool e0, bool released)        /* true: taken */
 {
+	static UBYTE mods;                      /* 1 Ctrl, 2 Alt */
+	UBYTE m = code == 0x1D ? 1 : code == 0x38 ? 2 : 0;
+	mods = (UBYTE)(released ? mods & ~m : mods | m);
 	if (owner < 0)
 		return false;
+	if (guard && mods == 3 && code == 0x53 && !released && scr_end())
+		return true;
 	if (((head - tail) & 127) < 124) {
 		if (e0) {
 			keys[head] = 0xE0;
@@ -167,6 +175,19 @@ static LONG sc_mono(ULONG at, ULONG pitch, LONG x, LONG y, LONG w, LONG h, const
 	engine = false;
 	return ok;
 }
+
+#ifndef __x86_64__
+static LONG sc_double(ULONG at, ULONG pitch, LONG y, LONG h)    /* X_SCALE */
+{
+	ULONG to = at - (ULONG)(uintptr_t)fb.base;
+	if (engine || !fb_small || !fb_accel.fill || fb.bpp != 16 || y < 0 || y + h > 200 || !inside(to, pitch, 0, 2 * y, 640, 2 * h))
+		return 0;
+	engine = true;
+	bool ok = tdfx_double(fb_small, to, pitch, (int)y, (int)h);
+	engine = false;
+	return ok;
+}
+#endif
 
 static LONG screen_info(struct screen_info *s)
 {
@@ -412,6 +433,9 @@ bool vmio_xbios(const LONG *a, LONG *r)
 	}
 #endif
 #ifndef __x86_64__
+	case X_SCALE:
+		*r = at ? sc_double(at2, (ULONG)a[3], a[4], a[5]) : fb_small && fb.bpp == 16 ? (LONG)(uintptr_t)(fb.base + fb_small) : 0;
+		return true;
 	case X_VMAP:
 		*r = x86_vmap(at, at2, (ULONG)a[3]);
 		return true;
@@ -451,10 +475,22 @@ bool vmio_xbios(const LONG *a, LONG *r)
 			if (owner < 0) {
 				pc_keys_up();
 				owner = me;
+				guard = false;
 				head = tail = 0;
 				dx = dy = buttons = 0;
 			}
 			*r = owner == me;
+			break;
+		case 4:
+			if (owner == me)
+				guard = true;
+			*r = owner == me;
+			break;
+		case 5:
+			if (at2 >= sv.membot && at2 <= sv.phystop - 16) {
+				kbd_down(me, (ULONG *)(uintptr_t)at2);
+				*r = 1;
+			}
 			break;
 		case 2:
 			*r = -1;

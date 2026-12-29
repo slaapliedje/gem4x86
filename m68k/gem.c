@@ -81,7 +81,7 @@ static void raster_get(struct raster *r, u32 g, int y0, int y1, int standard)
 {
 	r->g = g;
 	r->unit = 0;
-	r->m.fd_addr = (void *)rl(g);
+	r->m.fd_addr = (void *)really_at(host(rl(g)));
 	r->m.fd_w = (short)rw(g + 4);
 	r->m.fd_h = (short)rw(g + 6);
 	r->m.fd_wdwidth = (short)rw(g + 8);
@@ -475,7 +475,7 @@ static char nothing[4];
 
 static char *str_in(u32 v)
 {
-	return v ? (char *)v : nothing;
+	return v ? (char *)really_at(host(v)) : nothing;
 }
 
 /* The native ob_spec for one of the program's. */
@@ -527,7 +527,7 @@ static long spec_in(struct tree *t, int i, int type, int flags, u32 v)
 			return 0;
 		for (u32 k = 0; k < 11; k++)
 			(&b->ib_char)[k] = (short)rw(v + 12 + 2 * k);
-		b->ib_ptext = (char *)rl(v + 8);
+		b->ib_ptext = (char *)really_at(host(rl(v + 8)));
 		u32 len = (u32)((b->ib_wicon + 15) / 16 * 2) * (u32)b->ib_hicon;
 		if (b->ib_wicon <= 0 || b->ib_hicon <= 0 || len > 0x40000)
 			len = 0;
@@ -927,12 +927,16 @@ static void rsc_fix(u32 b, u32 gglobal)
 static void color_icons(const char *name, u32 b)
 {
 	short ii[2], io[8];
-	long ai[2] = { (long)name, 0 }, ao[2];
+	long ai[2] = { (long)really_at((u32)name), 0 }, ao[2];
 	native_aes(110, 0, 1, 1, 0, ii, io, ai, ao);
 	if (!io[0])
 		return;
-	u16 *h;
-	memcpy(&h, &global[7], 4);
+	/* Atari's AES has the address as a long there, XGEM its high word first (and no colour icons of its own) */
+	u32 lo = (u16)global[7] | (u32)(u16)global[8] << 16, hi = (u32)(u16)global[7] << 16 | (u16)global[8];
+	u32 tr = (u16)global[5] | (u32)(u16)global[6] << 16;
+	if (hi - 0x100000 < 0x7FF00000 && (tr - lo > 0x20000 || lo < 0x100000))
+		return;
+	u16 *h = (u16 *)lo;
 	OBJECT *no = (OBJECT *)(void *)((char *)h + h[1]);
 	u32 go = b + rw(b + 2), n = rw(b + 20);
 	struct cic *c = realloc(cics, ((u32)ncics + n) * sizeof *c);
@@ -962,7 +966,7 @@ static int rsrc_load(const char *name, u32 gglobal)
 		return 0;
 	long len = Fseek(0L, fh, 2);
 	(void)Fseek(0L, fh, 0);
-	u32 b = len >= 36 ? (u32)Malloc(len + 4) : 0;       /* the program's, but not for its Mfree */
+	u32 b = len >= 36 ? (u32)g_malloc(len + 4) : 0;       /* the program's, but not for its Mfree */
 	if ((long)b <= 0) {
 		(void)Fclose(fh);
 		return 0;
@@ -970,7 +974,7 @@ static int rsrc_load(const char *name, u32 gglobal)
 	long got = Fread(fh, len, (void *)b);
 	(void)Fclose(fh);
 	if (got != len) {
-		(void)Mfree((void *)b);
+		(void)g_mfree(b);
 		return 0;
 	}
 	int ext = rw(b) & 4;
@@ -1051,7 +1055,10 @@ static u32 do_aes(u32 pb)
 	for (i = 0; i < nii; i++)
 		c.intin[i] = (short)rw(gii + 2 * (u32)i);
 	for (i = 0; i < 12; i++)
-		ga[i] = i < nai ? rl(gai + 4 * (u32)i) : 0;
+		ga[i] = i < nai ? host(rl(gai + 4 * (u32)i)) : 0;
+#ifdef TRACE_TRAPS
+	{ char b[120]; snprintf(b, sizeof b, " aes %d: gl %x ii %x io %x ai %x ao %x a0 %x '%.20s'\r\n", op, gg, gii, gio, gai, gao, ga[0], op == 110 && ga[0] ? (const char *)ga[0] : ""); (void)Cconws(b); }
+#endif
 
 	/* the resource calls are ours: the resource is the program's memory */
 	switch (op) {
@@ -1062,7 +1069,7 @@ static u32 do_aes(u32 pb)
 		u32 b = rl(gg + 14);
 		if (b)
 			trees_gone(b, rw(b) & 4 ? rl(b + rw(b + 34)) : rw(b + 34));
-		ww(gio, b && Mfree((void *)b) == 0);
+		ww(gio, b && g_mfree(b) == 0);
 		wl(gg + 14, 0);
 		wl(gg + 10, 0);
 		return 0;
@@ -1111,7 +1118,7 @@ static u32 do_aes(u32 pb)
 	if (op == 78 && c.intin[0] != 255)
 		args = "";                      /* graf_mouse: a form only with 255 */
 	for (i = 0; i < nai; i++)
-		c.addrin[i] = (long)ga[i];
+		c.addrin[i] = (long)really_at(ga[i]);
 	for (i = 0; args[i]; i++) {
 		if (!ga[i]) {
 			if (args[i] == 'T' || (args[i] == 'R' && op != 30)) {

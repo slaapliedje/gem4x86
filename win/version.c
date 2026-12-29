@@ -106,7 +106,30 @@ W static u32 VerQueryValueA(u8 *block, const char *path, u8 **to, u32 *len)
 	if (len) *len = n;
 	return 1;
 }
-struct fn version_fns[] = { F(GetFileVersionInfoSizeA), F(GetFileVersionInfoA), F(VerQueryValueA) };
+W static u32 VerLanguageNameA(u32 id, char *to, u32 room)
+{
+	static const struct { u16 id; const char *n; } l[] = { { 0x409, "English (United States)" }, { 0x809, "English (United Kingdom)" }, { 0x407, "German (Standard)" }, { 0x40C, "French (Standard)" },
+		{ 0x40A, "Spanish (Traditional Sort)" }, { 0x410, "Italian (Standard)" }, { 0x413, "Dutch (Standard)" }, { 0x41D, "Swedish" }, { 0x406, "Danish" }, { 0x414, "Norwegian (Bokmal)" }, { 0x40B, "Finnish" },
+		{ 0x415, "Polish" }, { 0x416, "Portuguese (Brazil)" }, { 0x816, "Portuguese (Portugal)" }, { 0x419, "Russian" }, { 0x411, "Japanese" } };
+	const char *n = "Language Neutral";
+	for (u32 i = 0; i < sizeof l / sizeof *l; i++) if (l[i].id == (id & 0xFFFF)) n = l[i].n;
+	if (to && room) snprintf(to, room, "%s", n);
+	return (u32)strlen(n);
+}
+W static u32 VerFindFileA(u32 how, const char *n, const char *win, const char *app, char *cur, u32 *nc, char *dest, u32 *nd)
+{
+	char p[300];
+	const char *to = how & 1 || !app || !*app ? "C:\\WINDOWS\\SYSTEM" : app;
+	(void)win;
+	snprintf(p, sizeof p, "%s%s%s", to, to[strlen(to) - 1] == '\\' ? "" : "\\", n ? n : "");
+	const char *at = Fattrib(p, 0, 0) >= 0 ? to : "";
+	if (cur && nc && *nc) snprintf(cur, *nc, "%s", at);
+	if (dest && nd && *nd) snprintf(dest, *nd, "%s", to);
+	if (nc) *nc = (u32)strlen(at) + 1;
+	if (nd) *nd = (u32)strlen(to) + 1;
+	return 0;
+}
+struct fn version_fns[] = { F(GetFileVersionInfoSizeA), F(GetFileVersionInfoA), F(VerQueryValueA), F(VerLanguageNameA), F(VerFindFileA) };
 const int version_n = sizeof version_fns / sizeof *version_fns;
 
 /* ---- mapped files and named memory ------------------------------------------------------------ */

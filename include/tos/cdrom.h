@@ -22,7 +22,8 @@ struct blkdev *cdfs_init(struct cdrom *c);
 void cdfs_insert(struct cdrom *image);          /* in the drive's place; NULL: the drive again */
 LONG cdimage_xbios(LONG op, const char *path);  /* cdimage.c */
 LONG cdaudio_xbios(LONG op, ULONG a, ULONG b, ULONG c);
-struct cdrom *cdfs_drive(void);                 /* the drive or the image in its place */
+struct cdrom *cdfs_drive(void);
+const char *cdfs_volume(void);          /* the name of the disc that is in, or NULL */                 /* the drive or the image in its place */
 bool cdfs_changed(void);
 void disk_cd_stale(ULONG sector, ULONG n);        /* kernel/disk.c: these sectors read differently now */
 LONG cdfs_login(ULONG *sectors);

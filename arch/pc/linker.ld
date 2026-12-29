@@ -27,6 +27,8 @@ SECTIONS
 		__bss_end = .;
 	}
 	.boottables (NOLOAD) : ALIGN(4K) { *(.boottables) }   /* boot64.S: in use while pc_entry clears .bss */
+	/* The runners' programs (kernel/?blob.S), last: arch_memory() takes them out of the way */
+	.blobs  : ALIGN(4K) { __blobs = .; KEEP(*(.blobs)) }
 	__kernel_end = .;
 	/DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }
