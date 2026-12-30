@@ -154,19 +154,35 @@ static u32 be(const void *p)
 	return __builtin_bswap32(((const u32p *)p)->v);
 }
 
+#ifdef __arm__
+/* Pexec's TPA on a Pi: the largest free block is most of a gigabyte, and
+ * XGEM's autorun starts the next program before this one has shrunk. So, as
+ * on a TT or Falcon: a program for ST-RAM gets 14 MB at most (a Falcon's
+ * ST-RAM); one whose header lets it load into TT-RAM (FastRAM, PRGFLAGS bit
+ * 1) gets the block but for 16 MB, which stay for the others, as the ST-RAM
+ * does there. On the PC a program keeps what it gets. */
+#define ST_MOST  0xE00000L
+#define ST_KEPT  0x1000000L
+static long tpa_arm(int ttram)
+{
+	long size = g_malloc(-1L);
+	if (ar_lo)
+		return size;
+	if (!ttram)
+		return size > ST_MOST ? ST_MOST : size;
+	return size > 2 * ST_KEPT ? size - ST_KEPT : size;
+}
+#endif
+
 /* A block with a basepage at its start, as Pexec makes it: the largest free
- * one, or size bytes. On a Pi (ARM) that block is most of a gigabyte: 14 MB
- * at most there, what a TT has below 16 MB, and the rest stays for the
- * programs started next (XGEM's autorun starts the next before this one has
- * shrunk). On the PC a program keeps what it gets. */
-#define TPA_MOST 0xE00000L
+ * one, or size bytes. */
 static u32 basepage(const char *tail, const char *env, long size, long *err)
 {
 	if (!size) {
-		size = g_malloc(-1L);
 #ifdef __arm__
-		if (!ar_lo && size > TPA_MOST)
-			size = TPA_MOST;
+		size = tpa_arm(0);
+#else
+		size = g_malloc(-1L);
 #endif
 	}
 	char *b = size > 0x900 ? (char *)g_malloc(size) : NULL;
@@ -224,6 +240,10 @@ u32 load_guest(const char *path, const char *tail, const char *env, long *err)
 	u32 st_size = 0;                        /* an ST program: 4 MB, below 16 MB if it can be */
 	if (st_rez >= 0 && g_malloc(-1L) > 0x480000)
 		st_size = 0x400000;
+#ifdef __arm__
+	else if (st_rez < 0)
+		st_size = (u32)tpa_arm(h[25] & 2);
+#endif
 	u32 bp = basepage(tail, env, accessory ? (long)((256 + tlen + dlen + blen + 4096 + 3) & ~3u) : (long)st_size, err);
 	if (!bp) {
 		(void)Fclose(fh);
