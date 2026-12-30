@@ -53,6 +53,9 @@ DOS games know four buttons at most, and no hat. So on a digital stick the rest 
 To choose another key, in the game: hold the button or the hat, press **Ctrl-F10**, let go of both, and press the key. Ctrl-F10 a
 second time instead means no key. Buttons 3 and 4 can have a key too; the game still sees them as buttons.
 
+A beep says that it waits for the key, a higher one that it has it. In flight games the hat is best for looking around. For Wing
+Commander I and II the launcher sets that up by itself, for every kind of stick.
+
 These keys and the speed are in `GEM4X86.CFG`, a text file beside the program that was started. Delete it, and all is as before.
 
 ## DOS games over the network
