@@ -104,7 +104,11 @@ static void b1a_test(void)
 	if (cmdline_has("ub"))
 		kprintf("ub     : %d\n", deliberate_ub((int)(sv.hz_200 | 1)));
 	if (cmdline_has("fault"))
+#if defined(__i386__) || defined(__x86_64__)
 		__asm__ volatile("xor %%ecx, %%ecx\n\tdiv %%ecx" ::: "eax", "ecx", "edx");  /* #DE */
+#else
+		__builtin_trap();       /* an undefined instruction (ARM divides by zero without a fault) */
+#endif
 	if (fails) {
 		kprintf("B1a: FAIL (%d)\n", fails);
 		stop_in_tests();
@@ -275,7 +279,7 @@ static void b1c_test(void)
 			(int)(c->id >> 8 & 0xff), (int)(c->id & 0xff), c->value);
 	kputs("\n");
 	LONG v;
-	if (!cookie_get(COOKIE('_', 'M', 'C', 'H'), &v) || v != MCH_PC ||
+	if (!cookie_get(COOKIE('_', 'M', 'C', 'H'), &v) || (v != MCH_PC && v != MCH_PI) ||
 	    !cookie_get(COOKIE('_', 'A', 'K', 'P'), NULL) || cookie_get(COOKIE('N', 'O', 'P', 'E'), NULL)) {
 		kputs("  FAIL cookie jar\n");
 		fails++;

@@ -19,6 +19,7 @@ LONG k_ssystem(WORD mode, ULONG arg1, ULONG arg2);  /* GEMDOS Ssystem */
 /* gem4x86 cookies. _MCH and _X86 values are ours, chosen to stay clear of
  * Atari's (0 ST, 1 STe, 2 TT, 3 Falcon) and ARAnyM's (5). */
 #define MCH_PC      0x00080000L         /* _MCH: IBM PC compatible */
+#define MCH_PI      0x00090000L         /* _MCH: Raspberry Pi (gem4pi) */
 /* _X86: bits 0-7 CPU family (3 = 386, 4 = 486, 5, 6, 15+ext), then features */
 #define X86_FPU     0x0100L
 #define X86_CPUID   0x0200L
