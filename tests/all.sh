@@ -25,6 +25,7 @@ python3 tests/sermouse.py
 python3 tests/stick.py
 python3 tests/sound.py
 python3 tests/remote.py
+python3 tests/cable.py
 python3 tests/fallback.py
 tests/games.sh
 tests/ipx.sh

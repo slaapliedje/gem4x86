@@ -147,8 +147,9 @@ static void draw_status(WORD ws, WORD vh)
         end = x + tree[t].ob_width;
     }
     if (r.g_x < end + s->cellw) return;
+    xv_fill(vh, &r, 0, 1, 1, MD_REPLACE);    /* the bar's own colour, as beside it: the text's paper would be white */
     xv_penmap_sel(vh, 2);
-    xv_text(vh, r.g_x, (s->mbh - 1 - s->cellh) / 2, G.status, 1, MD_REPLACE, 0);
+    xv_text(vh, r.g_x, (s->mbh - 1 - s->cellh) / 2, G.status, 1, MD_TRANS, 0);
     xv_penmap_sel(vh, 0);
 }
 
@@ -797,6 +798,9 @@ static void ws_popup(WORD ws, WORD right)
         char num[12];
         if (st < 0) st = 0;
         if (alt < 0) alt = 0;
+#ifdef XGEM_PC
+        st = 0;                              /* one memory, not an Atari's two kinds */
+#endif
         pu_sep();
         kstrcpy(line, "Free: ");
         kitoa((st + alt) / 1024, num);

@@ -113,7 +113,7 @@ void inet_start(void)                   /* lwIP itself; 127.0.0.1 works without 
 /* net.c has an address (or another one). From the timer interrupt or at the start. */
 void inet_address(ULONG ip, ULONG mask, ULONG gate)
 {
-	if (!there)
+	if (!there || (!up && !ip))
 		return;
 	ip4_addr_t a = { ip }, m = { mask }, g = { gate };
 	if (!up) {

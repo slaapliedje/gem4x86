@@ -129,6 +129,7 @@ static void fields(void)                /* what is set now */
 static void mode(int fixed)
 {
 	int i;
+	form[O_SET].ob_spec.index = (long)(fixed ? "Set" : "Renew");       /* automatic: another address, whatever there is */
 	form[O_AUTO].ob_state = fixed ? NORMAL : SELECTED;
 	form[O_FIXED].ob_state = fixed ? SELECTED : NORMAL;
 	for (i = 0; i < NF; i++) {
@@ -390,8 +391,8 @@ static int services(const GRECT *at, char *keep)
 	return 0;
 }
 
-/* what the form says, into use; 0: it can't be */
-static int apply(struct netset *s)
+/* what the form says, into use; 0: it can't be. again: ask for an address although there is one (another network?) */
+static int apply(struct netset *s, int again)
 {
 	unsigned *a[NF];
 	long r;
@@ -404,7 +405,7 @@ static int apply(struct netset *s)
 				return wrong(i);
 		if (info.fixed && !memcmp(s, &info.now, sizeof *s))
 			return 1;               /* as it is: connections go on */
-	} else if (!info.fixed && info.now.ip)
+	} else if (!info.fixed && info.now.ip && !again)
 		return 1;
 	r = net(1, s);
 	if (r)
@@ -509,7 +510,7 @@ static SAVEDS void nw_call(uint32_t at)
 			continue;
 		}
 		draw(o);
-		if (!apply(&s))
+		if (!apply(&s, o == O_SET))
 			continue;
 		if (o == O_OK)
 			return;

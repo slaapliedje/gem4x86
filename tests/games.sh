@@ -35,9 +35,9 @@ PY
 say $? "the window lists them, and all of them on demand"
 # another folder: a name typed in the file selector, which the next start has again
 ACC=$D/root DEPTH=16 CORNER=low BOOT="mint xgem" WAIT=14 timeout 150 tests/gem68.py games-f $D/none NONE.PRG key:ctrl-f wait:2 \
-	key:backspace key:backspace key:backspace type:old key:ret wait:2 shot:a > /dev/null 2>&1
+	key:backspace key:backspace key:backspace type:old key:ret wait:2 key:ctrl-d wait:1 shot:a > /dev/null 2>&1
 got=$(mtype -i build/test-m68k/gem/games-f.img@@1048576 ::GAMES/GAMES.CNF 2>/dev/null | tr -d '\r'); echo "    $got"
-[ "${got^^}" = 'FOLDER=C:\OLD\' ]; say $? "the folder for the games is kept"
+[ "${got^^}" = $'FOLDER=C:\\OLD\\\nSHOW=INSTALLED' ]; say $? "the folder for the games is kept, and what is shown"
 mkdir -p $D/s/a $D/s/b/GAME/SUB; touch $D/s/a/AK.EXE $D/s/b/GAME/SUB/wc.exe $D/s/b/GAME.GOG
 printf '%s' '{"playTasks":[{"arguments":"-conf \"..\\dosboxNo.conf\""},{"arguments":"-conf \"..\\dosboxA.conf\" -conf \"..\\dosboxA_single.conf\" -c \"exit\"","isPrimary":true}]}' > $D/s/a/goggame-1.info
 printf '[sdl]\nfullscreen=true\n[cpu]\ncycles=fixed 4000\n' > $D/s/a/dosboxA.conf; printf '[autoexec]\r\n@echo off\r\nmount C ".."\r\nmount C "..\\\\cloud_saves" -t overlay\r\nc:\r\ncls\r\n\r\nAK -v 2\r\nexit\r\n' > $D/s/a/dosboxA_single.conf

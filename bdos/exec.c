@@ -42,7 +42,7 @@ void pdx_free(PD *pd)                   /* pd may be any address */
 		if (x->uft[i] && !ofdisatty(x->uft[i])) {
 			OFD *o = x->uft[i];
 			x->uft[i] = 0;
-			f_drop(o);
+			f_let_go(o);
 		}
 	x->pd = 0;
 }

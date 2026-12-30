@@ -22,6 +22,7 @@ static bool can_link;                   /* there was a key for the remote link *
 static ULONG frames, asked;             /* come in; DHCP questions sent */
 static ULONG since, tries, xid, offer, server, dns, mask, gate, renew;
 static ULONG got;                       /* when the address came */
+static ULONG doubt;                     /* the cable was out: is this still our network? Asked then; 0: no doubt */
 unsigned long inet_dns(void) { return dns; }
 
 void net_wait(ULONG ticks)
@@ -115,11 +116,21 @@ static void dhcp_send(int type)
 	udp(all, 0xFFFFFFFFu, 68, 67, 300);
 }
 
+static void start_over(void)            /* without an address, and asking */
+{
+	net_ip = mask = gate = dns = 0;
+	inet_address(0, 0, 0);
+	offer = tries = renew = doubt = 0;
+	xid = xid * 2654435761u + sv.hz_200;
+	since = sv.hz_200 - 401;                /* the question goes out with the next tick */
+	told = false;
+}
+
 static void dhcp_in(const UBYTE *d, int len)
 {
 	int type = 0;
 	ULONG srv = 0, m = 0, g = 0, n_ = 0, l = 0;
-	if ((net_ip && !renew) || len < 244 || d[0] != 2 || get32(d + 4) != xid || memcmp(d + 28, net_card->mac, 6))
+	if ((net_ip && !renew && !doubt) || len < 244 || d[0] != 2 || get32(d + 4) != xid || memcmp(d + 28, net_card->mac, 6))
 		return;
 	for (int i = 240; i + 1 < len && d[i] != 255; ) {
 		if (!d[i]) {
@@ -147,10 +158,35 @@ static void dhcp_in(const UBYTE *d, int len)
 		gate = g;
 		dns = n_ ? n_ : g;
 		got = sv.hz_200;
+		doubt = 0;
 		renew = l && l < 4000000 ? l * 100 : 0;         /* half the lease, in ticks */
 		inet_address(net_ip, mask, gate);
-	} else if (type == 6)
+	} else if (type == 6) {
 		offer = 0;
+		if (net_ip)                             /* not (any more) ours: from the beginning */
+			start_over();
+	}
+}
+
+/* The cable went out and in: perhaps into another network. The same address is asked for first, so that connections go on
+ * if it is the old one; without a yes in five seconds, or with a no, a new one. Looked at once a second. */
+static void cable(void)
+{
+	static ULONG at;
+	static bool out_;
+	if (fixed || !net_ip || !net_card->link || sv.hz_200 - at < 200)
+		return;
+	at = sv.hz_200;
+	bool in_ = net_card->link();
+	if (in_ && out_) {
+		xid = xid * 2654435761u + sv.hz_200;
+		doubt = sv.hz_200 | 1;
+		dhcp_send(3);
+	} else if (in_ && doubt && sv.hz_200 - doubt > 1000)
+		start_over();
+	else if (in_ && doubt)
+		dhcp_send(3);
+	out_ = !in_;
 }
 
 /* ---- packets ------------------------------------------------------------------------- */
@@ -255,6 +291,8 @@ void net_poll(void)
 			dhcp_send(1);
 		}
 	}
+	if (!halted)
+		cable();
 	if (net_ip && renew && !halted && sv.hz_200 - got > renew && sv.hz_200 - since > 6000) {
 		since = sv.hz_200;                      /* half the lease is over: every 30 seconds */
 		dhcp_send(3);
@@ -294,23 +332,16 @@ static LONG net_set(const struct netset *s)
 		if (s->gate && ((s->gate ^ s->ip) & s->mask))
 			return NET_BADGATE;
 	}
-	bool had = net_ip != 0;
 	fixed = s->ip != 0;
 	net_ip = s->ip;
 	mask = s->mask;
 	gate = s->gate;
 	dns = s->dns;
-	offer = tries = renew = 0;
+	offer = tries = renew = doubt = 0;
 	if (fixed)
 		inet_address(net_ip, mask, gate);
-	else {
-		mask = gate = dns = 0;
-		if (had)
-			inet_address(0, 0, 0);
-		xid = xid * 2654435761u + sv.hz_200;
-		since = sv.hz_200 - 401;                /* the question goes out with the next tick */
-		told = false;
-	}
+	else
+		start_over();
 	return 0;
 }
 

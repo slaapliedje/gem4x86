@@ -115,6 +115,16 @@ static void set_folder(const char *s)
 	room = folder[1] == ':' ? mb_free(folder[0] - 'A') : -1;
 }
 
+static int chosen;                      /* the folder: by the player, not by us */
+static void keep_settings(void)
+{
+	FILE *f = fopen("GAMES.CNF", "w");
+	if (!f) return;
+	if (chosen) fprintf(f, "folder=%s\n", folder);
+	if (all || by_year || only_here) fprintf(f, "show=%s%s%s\n", all ? "all " : "", by_year ? "oldest " : "", only_here ? "installed" : "");
+	fclose(f);
+}
+
 static void get_folder(void)            /* the one chosen before, or \GOG where there is most room */
 {
 	char l[220];
@@ -124,7 +134,8 @@ static void get_folder(void)            /* the one chosen before, or \GOG where 
 	if (f) {
 		while (fgets(l, sizeof l, f)) {
 			l[strcspn(l, "\r\n")] = 0;
-			if (!strncmp(l, "folder=", 7) && l[8] == ':') set_folder(l + 7);
+			if (!strncmp(l, "folder=", 7) && l[8] == ':') { set_folder(l + 7); chosen = 1; }
+			if (!strncmp(l, "show=", 5)) { all = strstr(l, "=all") != NULL; by_year = strstr(l, "oldest") != NULL; only_here = strstr(l, "installed") != NULL; }
 		}
 		fclose(f);
 	}
@@ -151,7 +162,6 @@ static int choose_folder(void)          /* 1: another one */
 	static char path[256], name[64];
 	char full[320], *p;
 	short ok;
-	FILE *f;
 	snprintf(path, sizeof path, "%s*.*", folder);
 	if (!is_folder(folder)) {      /* not made yet: the one above */
 		char *e = strrchr(folder, '\\'), *q;
@@ -168,10 +178,8 @@ static int choose_folder(void)          /* 1: another one */
 	if (!p || full[1] != ':') return 0;
 	snprintf(p + 1, sizeof full - (size_t)(p + 1 - full), "%s", name);      /* a name typed or chosen is a folder in it */
 	set_folder(full);
-	if ((f = fopen("GAMES.CNF", "w")) != NULL) {
-		fprintf(f, "folder=%s\n", folder);
-		fclose(f);
-	}
+	chosen = 1;
+	keep_settings();
 	return 1;
 }
 
@@ -353,7 +361,7 @@ static void list(void)                  /* gm[] in order, and the rows */
 	}
 	match_pc(&pc, s, sizeof s);
 	if (todo) snprintf(info, sizeof info, " Looking up your games: %d of %d...", ng - todo, ng);
-	else snprintf(info, sizeof info, " %d games for this PC, %d worth a try: %s", count[G_TESTED] + count[G_LIKELY], count[G_TRY], s);
+	else snprintf(info, sizeof info, " %d game%s for this PC, %d worth a try: %s", count[G_TESTED] + count[G_LIKELY], count[G_TESTED] + count[G_LIKELY] == 1 ? "" : "s", count[G_TRY], s);
 }
 
 static void tried(void)                 /* TRIED.TXT, and the judgements */
@@ -581,6 +589,7 @@ static void scroll(int t)
 static void again(void)                 /* a switch was changed */
 {
 	list();
+	wind_set_str(win, WF_INFO, info);       /* (its text is another now: the whole line at once) */
 	top = sel < 0 ? 0 : sel - rows() / 2;
 	fit();
 	slider();
@@ -997,6 +1006,7 @@ static void click(short x, short y, short clicks)
 		else if (x < r.g_x + FIND_X - cw) only_here = !only_here;
 		else if (find[0]) find[0] = 0;
 		else return;
+		keep_settings();
 		again();
 		return;
 	}
@@ -1011,14 +1021,14 @@ static int key(short k)                 /* 1: quit */
 	int a = k & 0xFF, s = k >> 8 & 0xFF;
 	if (a == 17) return 1;                  /* Ctrl-Q */
 	if (a == 27 && qwin >= 0) { q_close(); return 0; }
-	if (a == 1) { all = !all; again(); }    /* Ctrl-A */
-	else if (a == 15) { by_year = !by_year; again(); }      /* Ctrl-O */
+	if (a == 1) { all = !all; keep_settings(); again(); }    /* Ctrl-A */
+	else if (a == 15) { by_year = !by_year; keep_settings(); again(); }      /* Ctrl-O */
 	else if (a == 9) sign_or_update();             /* Tab, Ctrl-I */
 	else if (a == 6) { if (choose_folder()) { look(); again(); } }     /* Ctrl-F */
 	else if (a == 13) open_game(sel);
 	else if (s == 0x48) select_row(sel < 0 ? 0 : sel - 1, -1);
 	else if (s == 0x50) select_row(sel < 0 ? 0 : sel + 1, 1);
-	else if (a == 4) { only_here = !only_here; again(); }   /* Ctrl-D */
+	else if (a == 4) { only_here = !only_here; keep_settings(); again(); }   /* Ctrl-D */
 	else if (a == 27 || a == 8 || (a >= 32 && a < 127)) {   /* typing searches; Esc: all of them again */
 		size_t l = strlen(find);
 		if (a == 27) find[0] = 0;

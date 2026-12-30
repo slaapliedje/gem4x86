@@ -492,6 +492,15 @@ void gd_late(void)
 	memcpy(errbuf, keep, sizeof keep);
 }
 
+void f_let_go(OFD *o)
+{
+	jmp_buf keep;
+	memcpy(keep, errbuf, sizeof keep);
+	if (!gd_setjmp(errbuf))
+		(void)f_drop(o);
+	memcpy(errbuf, keep, sizeof keep);
+}
+
 /* ---- the start --------------------------------------------------------------------------------------------- */
 
 static void (*oldtimer)(int);

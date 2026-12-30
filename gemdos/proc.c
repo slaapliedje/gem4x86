@@ -477,7 +477,10 @@ static long pexec(int mode, char *s, char *t, char *v)
 	switch (m) {
 	case 0:
 		gd_lock();
-		pd = xexec(3, s, t, v);
+		{                               /* as a call of its own: a disk that can't be read comes back as an error */
+			long b[5] = { 0x4B, 3, (long)s, (long)t, (long)v };
+			pd = osif((volatile int *)b);
+		}
 		pid = pd;
 		if (pd > 0 && (pid = spawn((PD *)pd, 1)) < 0)
 			ixterm((PD *)pd);
