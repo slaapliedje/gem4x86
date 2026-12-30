@@ -71,6 +71,8 @@ bool fb_can_again(void);                /* fb.c */
 LONG v86_ldt(ULONG n, ULONG lo, ULONG hi);      /* v86.c */
 void x86_fsbase(ULONG base);                    /* gemdos/proc.c */
 long x86_vmap(ULONG v, ULONG p, ULONG n);
+long x86_vmems(ULONG v, const ULONG *p);
+void v86_frame(ULONG v, const ULONG *p);
 long x86_winproc(ULONG op, ULONG pid, ULONG its, ULONG here, ULONG n);
 long x86_share(ULONG op, const char *name, ULONG a, ULONG n);
 void fb_again(void);
@@ -352,6 +354,9 @@ static LONG lend(LONG op, LONG arg)
 
 #include <tos/sensors.h>
 LONG sensors_get(struct sensors *s);    /* sensors.c */
+#include <tos/joy.h>
+bool joy_get(struct joy *j);            /* joy.c */
+extern struct joycal joy_cal;
 bool vmio_xbios(const LONG *a, LONG *r);
 bool vmio_xbios(const LONG *a, LONG *r)
 {
@@ -363,6 +368,19 @@ bool vmio_xbios(const LONG *a, LONG *r)
 		return true;
 	case X_SENSORS:
 		*r = sensors_get((struct sensors *)(uintptr_t)at);
+		return true;
+	case X_JOY:
+		if (at >= sv.membot && at <= sv.phystop - sizeof(struct joy) && ((struct joy *)(uintptr_t)at)->size >= (LONG)sizeof(struct joy))
+			*r = joy_get((struct joy *)(uintptr_t)at);
+		return true;
+	case X_JOYCAL:
+		if (at2 < sv.membot || at2 > sv.phystop - sizeof joy_cal || at > 1)
+			return true;
+		if (at)
+			joy_cal = *(struct joycal *)(uintptr_t)at2;
+		else
+			*(struct joycal *)(uintptr_t)at2 = joy_cal;
+		*r = 1;
 		return true;
 	case X_SCRLEND:
 		*r = lend((WORD)at, (LONG)at2);
@@ -436,6 +454,15 @@ bool vmio_xbios(const LONG *a, LONG *r)
 	case X_SCALE:
 		*r = at ? sc_double(at2, (ULONG)a[3], a[4], a[5]) : fb_small && fb.bpp == 16 ? (LONG)(uintptr_t)(fb.base + fb_small) : 0;
 		return true;
+	case X_VMEMS: {
+		ULONG p[4];
+		if (at2 < sv.membot || at2 > sv.phystop - sizeof p)
+			return true;
+		memcpy(p, (const void *)(uintptr_t)at2, sizeof p);
+		if ((*r = x86_vmems(at, p)) == 0)
+			v86_frame(at, p);
+		return true;
+	}
 	case X_VMAP:
 		*r = x86_vmap(at, at2, (ULONG)a[3]);
 		return true;

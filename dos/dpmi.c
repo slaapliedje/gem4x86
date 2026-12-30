@@ -31,7 +31,7 @@ static u32 hostsp;                      /* the host's stack for handlers, in "DO
 static int client, wide;                /* there is one; it is a 32-bit one */
 static struct { u16 sel; u32 off; } ivec[256], evec[32];
 static struct { u16 sel; u32 off; u16 rsel; u32 roff; int used; } cb[NCB];
-static struct { u8 *at; u32 len; } blocks[256];
+static struct { u8 *at; u32 len, gone; } blocks[256];
 static u16 romsel, hostsel, dossel[256];
 static int back, nest;
 
@@ -230,6 +230,19 @@ void dpmi_far(u32 cs, u32 ip, u32 ax, u32 bx, u32 cx, u32 dx, u32 si, u32 di)
 	real(&r, 1, 0, NULL, 0);
 }
 
+void dpmi_call(u32 cs, u32 ip, u32 ax, u32 es, u32 si)
+{
+	struct rmcs r;
+	u32 was = cpu.eflags;
+	memset(&r, 0, sizeof r);
+	r.eax = ax; r.esi = si; r.es = (u16)es;
+	r.cs = (u16)cs;
+	r.ip = (u16)ip;
+	cpu.eflags &= ~FL_I;
+	real(&r, 1, 0, NULL, 0);
+	cpu.eflags = was;
+}
+
 /* ---- entering ------------------------------------------------------------------------------ */
 
 /* The far call INT 2Fh, 1687h gives out: the caller goes on in protected mode. */
@@ -306,6 +319,7 @@ void dpmi_end(void)                     /* the client's program is over */
 		if (blocks[i].at) {
 			(void)Mfree(blocks[i].at);
 			blocks[i].at = NULL;
+			blocks[i].gone = 0;
 		}
 	for (u32 i = 0; i < VM_NLDT; i++)
 		if (ldt[i].used) {
@@ -326,13 +340,42 @@ static int d_err(u32 e)
 static void setreg(u32 *r, u32 v) { if (wide) *r = v; else SET16(*r, v); }
 static u32 reg(u32 r) { return wide ? r : r & 0xFFFF; }
 
+static void blocks_gone(void)           /* the memory is needed now */
+{
+	for (int i = 0; i < 256; i++)
+		if (blocks[i].at && blocks[i].gone) {
+			(void)Mfree(blocks[i].at);
+			blocks[i].at = NULL;
+			blocks[i].gone = 0;
+		}
+}
+
+/* Many programs still read what they gave back, on their way out (Anvil of Dawn): in DOS it is there as before. So it
+ * stays, and is the first to be given out again. */
+static void block_free(u32 i) { blocks[i].gone = 1; }
+#define BLOCK(i) ((i) && (i) <= 256 && blocks[(i) - 1].at && !blocks[(i) - 1].gone)
+
 static u32 block_new(u32 len)           /* the index + 1, or 0 */
 {
-	int i;
-	long free = Mxalloc(-1L, 3);
+	int i, best = -1;
 	len = (len + 4095) & ~4095u;
+	for (i = 0; len && i < 256; i++)        /* one that was given back, if it isn't far too large */
+		if (blocks[i].at && blocks[i].gone && blocks[i].len >= len && blocks[i].len / 2 <= len && (best < 0 || blocks[i].len < blocks[best].len))
+			best = i;
+	if (best >= 0) {
+		blocks[best].gone = 0;
+		return (u32)best + 1;
+	}
+	if ((long)len > Mxalloc(-1L, 3) - 1024 * 1024L)
+		blocks_gone();
+	long free = Mxalloc(-1L, 3);
 	for (i = 0; i < 256 && blocks[i].at; i++)
 		;
+	if (i == 256) {
+		blocks_gone();
+		for (i = 0; i < 256 && blocks[i].at; i++)
+			;
+	}
 	if (i == 256 || !len || (long)len > free - 1024 * 1024L)
 		return 0;
 	blocks[i].at = (u8 *)Mxalloc((long)len, 3);
@@ -475,17 +518,16 @@ static int int31(void)
 		SET16(cpu.ebx, (u32)blocks[i - 1].at >> 16); SET16(cpu.ecx, (u32)blocks[i - 1].at);
 		SET16(cpu.esi, 0x4D45); SET16(cpu.edi, i);
 		break;
-	case 0x0502: i = DI; if (SI != 0x4D45 || !i || i > 256 || !blocks[i - 1].at) return d_err(0x8023);
-		(void)Mfree(blocks[i - 1].at); blocks[i - 1].at = NULL; break;
+	case 0x0502: i = DI; if (SI != 0x4D45 || !BLOCK(i)) return d_err(0x8023);
+		block_free(i - 1); break;
 	case 0x0503: {
 		u32 o = DI, len = BX << 16 | CX;
-		if (SI != 0x4D45 || !o || o > 256 || !blocks[o - 1].at) return d_err(0x8023);
+		if (SI != 0x4D45 || !BLOCK(o)) return d_err(0x8023);
 		if (((len + 4095) & ~4095u) <= blocks[o - 1].len) { i = o; goto give; }
 		i = block_new(len);
 		if (!i) return d_err(0x8013);
 		memcpy(blocks[i - 1].at, blocks[o - 1].at, blocks[o - 1].len);
-		(void)Mfree(blocks[o - 1].at);
-		blocks[o - 1].at = NULL;
+		block_free(o - 1);
 		goto give;
 	}
 	case 0x0600: case 0x0601: case 0x0602: case 0x0603: case 0x0702: case 0x0703: break;

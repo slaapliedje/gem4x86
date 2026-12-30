@@ -17,8 +17,11 @@ i386-tos-gcc -O2 -w -o $D/app/OPEN.PRG tests/cpanel/open.c -lgem > /dev/null || 
 export CORNER=low DEPTH=16 BOOT="mint xgem" WAIT=12
 fails=0
 say() { if [ "$1" = 0 ]; then echo "PASS cpanel $2"; else echo "FAIL cpanel $2"; fails=$((fails + 1)); fi; }
-ACC=$D/root WAV=$PWD/$D/s.wav timeout 200 python3 tests/gem68.py cpanel1 $D/app NONE.PRG wait:6 move:330,202 click:2 wait:3 move:223,343 click wait:2 \
+ACC=$D/root WAV=$PWD/$D/s.wav timeout 200 python3 tests/gem68.py cpanel1 $D/app NONE.PRG wait:6 shot:l move:330,202 click:2 wait:3 move:223,343 click wait:2 \
 	move:374,224 drag:330,224 wait:1 move:223,343 click wait:2 move:283,343 click wait:2 shot:a > /dev/null 2>&1
+[ "$(python3 -I -c "
+from PIL import Image
+print(Image.open('build/test-m68k/gem/cpanel1-l.png').convert('RGB').crop((200,180,280,205)).getcolors().__len__() > 1)")" = True ]; say $? "the list shows its icons"
 mcopy -o -i build/test-m68k/gem/cpanel1.img@@1048576 ::CPX/SOUND.CFG $D/root/CPX/SOUND.CFG 2>/dev/null
 [ "$(head -c 6 $D/root/CPX/SOUND.CFG 2>/dev/null | xxd -p)" = 016432646464 ]; say $? "a slider is pulled, and saved"
 python3 - $D/s.wav <<'PY'
@@ -61,4 +64,18 @@ sed -i 's/OPEN.PRG/CLOCK.PRG/; $!b' $D/root/XGEM/XGEM.CNF; cp $D/app/CLOCK.PRG $
 ACC=$D/root timeout 200 python3 tests/gem68.py cpanel4 $D/app NONE.PRG wait:16 shot:a > /dev/null 2>&1
 got=$(mtype -i build/test-m68k/gem/cpanel4.img@@1048576 ::CLOCK.LOG 2>/dev/null | tr -d '\r'); echo "    $got"
 [ "$got" = "192.168.77.77 fixed 1 state 3 2026-07-04 12:00 gemdos same" ]; say $? "after a restart both are there: noon in Denver, in summer"
+# the Joystick module: a pretend stick (boot word movejoy, arch/pc/joy.c) that rests off the middle and goes round
+rm -f $D/root/CPX/*; cp build/cpanel/CPX/JOYSTICK.CPX $D/root/CPX/; printf '%s\r\n' 'shell=C:\XGEM\XDESK.APP' 'desktops=all' 'workspace=8192,,,Main,tos4' 'run=1,C:\APP\OPEN.PRG' 'run=1,C:\CPANEL.ACC' > $D/root/XGEM/XGEM.CNF
+unset NET NETDEV; export BOOT="mint xgem movejoy"
+ACC=$D/root timeout 200 python3 tests/gem68.py cpanel-j $D/app NONE.PRG wait:4 move:330,202 click:2 wait:2 move:239,344 click wait:1 click wait:25 click wait:1 move:306,344 click wait:1 > /dev/null 2>&1
+mcopy -o -i build/test-m68k/gem/cpanel-j.img@@1048576 ::CPX/JOYSTICK.CFG $D/root/CPX/JOYSTICK.CFG 2>/dev/null
+[ "$(head -c 26 $D/root/CPX/JOYSTICK.CFG 2>/dev/null | xxd -p -c 99)" = 010070fe3efe38ff3efe1e00ecff0f00ddffe0017c01f0007c01 ]; say $? "a joystick is calibrated, and that is saved"
+rest() { python3 -I -c "
+from PIL import Image
+im=Image.open('build/test-m68k/gem/$1-a.png').convert('RGB').crop((199,182,295,278)); p=[(x,y) for x in range(96) for y in range(96) if im.getpixel((x,y))==(255,0,0)]
+print(sum(x for x,_ in p)//len(p), sum(y for _,y in p)//len(p))"; }
+ACC=$D/root timeout 200 python3 tests/gem68.py cpanel-k $D/app NONE.PRG wait:4 move:330,202 click:2 wait:2 move:430,300 shot:a > /dev/null 2>&1
+rm $D/root/CPX/JOYSTICK.CFG
+ACC=$D/root timeout 200 python3 tests/gem68.py cpanel-l $D/app NONE.PRG wait:4 move:330,202 click:2 wait:2 move:430,300 shot:a > /dev/null 2>&1
+a=$(rest cpanel-k) b=$(rest cpanel-l); echo "    at rest: $a, uncalibrated $b"; [ "$a" = "47 47" ] && [ "$b" != "$a" ]; say $? "after a restart it still is"
 exit $((fails > 0))

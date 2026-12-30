@@ -64,7 +64,7 @@ void screen_wait(void)
 {
 	int m = M8(0x449);
 	u32 t0;
-	if (!managed || !open_ || !(m <= 3 || m == 7))
+	if (shell_quiet || !managed || !open_ || !(m <= 3 || m == 7))
 		return;
 	for (const char *s = "\r\n[Press a key]"; *s; s++)
 		tty((u8)*s);

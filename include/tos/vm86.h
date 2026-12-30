@@ -33,6 +33,9 @@ struct vm86 {
 	unsigned int dma1;              /* the count, + 0x10000: the kernel may answer with it */
 	unsigned int dmaflip;
 	unsigned int sb22e;             /* what 22Eh reads, + 0x100 when that changes nothing */
+	/* The speed limiter (v86.c), in thousands of instructions a second, which is what DOSBox calls cycles. */
+	unsigned int speed;             /* 0: as fast as it goes */
+	unsigned int fastest;           /* about what that is, filled in by the kernel */
 };
 
 /* why it came back */
@@ -94,6 +97,9 @@ enum {
 /* (v, p, bytes): the running program sees the memory at p, its own, at the address v too, until it ends; whole pages.
  * v is above the RAM, or in the window from 4 MB on (there p may be 0: the window's own memory, for one program at a time). 0, or an error. */
 #define X_VMAP    0x5614
+/* (v, ULONG p[4]), for the DOS runner: the 64 KB at v, its own, are four pages of 16 KB elsewhere in its memory, for it and
+ * for its program; p 0: what was there. Expanded memory switches its pages this way. */
+#define X_VMEMS   0x5619
 #define VWIN      0x400000u             /* the window: TOS has nothing there, if there is RAM enough (sv.vwin_end) */
 #define VWIN_END  0x800000u
 /* (0, name, ULONG[2]): the named memory's address and size, 0 if there is none; (1, name, address, size): this memory, the

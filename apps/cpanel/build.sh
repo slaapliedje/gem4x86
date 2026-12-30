@@ -24,3 +24,4 @@ PY
 module SOUND apps/cpanel/modules/sound.c apps/cpanel/modules/sound.cpxh
 module NETWORK apps/cpanel/modules/network.c apps/cpanel/modules/network.cpxh
 module KEYBOARD apps/cpanel/modules/keyboard.c apps/cpanel/modules/keyboard.cpxh
+module JOYSTICK apps/cpanel/modules/joystick.c apps/cpanel/modules/joystick.cpxh

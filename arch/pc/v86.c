@@ -49,8 +49,19 @@ struct slot {
 	struct regs back;               /* the runner's, while the program runs */
 };
 static struct slot slots[NVM];
+static struct { int pid; ULONG v, p[4]; } ems[NVM];     /* where a runner has its expanded memory (X_VMEMS) */
 static ULONG dirs[NVM][2][1024] __attribute__((aligned(4096)));
 static ULONG ldts[NVM][VM_NLDT][2] __attribute__((aligned(8)));
+
+static void frame(ULONG *t, ULONG mem, int pid)         /* so in its program's first megabyte */
+{
+	for (int k = 0; k < NVM; k++)
+		if (ems[k].pid == pid && ems[k].v >= mem && ems[k].v <= mem + 0xF0000)
+			for (ULONG i = 0; i < 16; i++) {
+				ULONG v = ems[k].v + i * 4096, p = ems[k].p[i / 4];
+				t[(v - mem) >> 12] = (p ? p + (i & 3) * 4096 : v) | 7;
+			}
+}
 
 static struct slot *mine(void)
 {
@@ -61,12 +72,17 @@ static struct slot *mine(void)
 	return NULL;
 }
 
+static void v86_unlimit(int i);
 void v86_ended(int pid);
 void v86_ended(int pid)
 {
 	for (int i = 0; i < NVM; i++)
+		if (ems[i].pid == pid)
+			ems[i].pid = 0;
+	for (int i = 0; i < NVM; i++)
 		if (slots[i].pid == pid) {
 			slots[i].pid = 0;
+			v86_unlimit(i);
 			memset(ldts[i], 0, sizeof ldts[i]);
 			mpu_quiet();
 			fm_quiet();
@@ -144,15 +160,241 @@ static _Noreturn void run_pm(struct slot *s)
 	v86_go(&f, sizeof f);
 }
 
+/* ---- the speed limiter --------------------------------------------------------------
+ * Games from before 1990 count on a slow processor. A few thousand instructions a millisecond: one by one, with the
+ * processor's single step, and what a tick may have is counted. More: at full speed, for a moment out of every
+ * millisecond (or longer, when the moment would be too short for the timer), and the rest of it the processor sleeps.
+ * Other programs, sound and mouse get their time as ever. */
+ULONG pit_part(void);
+void pit_pieces(bool on);
+bool pit_cut(void);
+void pit_after(ULONG n);
+
+void pc_cpuid(ULONG leaf, ULONG sub, ULONG *r);
+
+extern ULONG pit_turns;                 /* cpu.c: somebody else may have set it since */
+static struct lim { ULONG speed, was, armed, turn, on, ratio, until, used, in, begun, own, hz, left, late; bool step, asleep, inside; } lim[NVM];      /* used: its own time, not what is done for it */
+
+/* Its own time is counted in the processor's cycles, if it can, and without the way into the program and back: while a
+ * game loads that is most of it, thousands of short visits, and it would pay for them with its whole share. */
+static ULONG cycles;                    /* for one count of the timer (0.84 us); 0: a processor without a counter */
+static ULONG way;                       /* what a visit costs that does nothing: the shortest one seen */
+static ULONG tsc(void) { ULONG lo; __asm__ volatile("rdtsc" : "=a"(lo) : : "edx"); return lo; }
+
+static ULONG out_c, out_t;              /* when the program was interrupted, by both clocks */
+
+static ULONG steps = 4000;               /* so many single steps a millisecond, at most: found out below */
+
+static ULONG fastest(void)              /* of this processor, about: with a bit of everything games do */
+{
+	static ULONG most;
+	if (!most) {
+		static ULONG cell[4];
+		ULONG f = arch_irq_save(), d = 0, id[4] = { 0 }, c0 = 0;
+		pc_cpuid(1, 0, id);
+		for (ULONG n = 100; pit_part() < 3500 && n < 40000000; n *= 4) {        /* looking at the clock takes long: only before and after */
+			ULONG c = n, x, y, p = pit_part();
+			if (id[3] & 16)
+				c0 = tsc();
+			__asm__ volatile("1: mov (%3), %1; add %1, %2; mov %2, 4(%3); push %1; xor $5, %2; cmp %2, 8(%3); je 2f; pop %1; "
+			                 "shr $1, %1; mov %1, (%3); jmp 3f; 2: pop %1; 3: dec %0; jnz 1b"
+			                 : "+r"(c), "=&r"(x), "=&r"(y) : "r"(cell) : "cc", "memory");
+			ULONG c1 = id[3] & 16 ? tsc() - c0 : 0, q = pit_part();
+			if (q >= p && (d = q - p) > 400) {
+				cycles = c1 / d;
+				way = 2 * cycles;
+				most = n / d * 13 * 1193 + n % d * 13 * 1193 / d;
+				break;
+			}
+		}
+		arch_irq_restore(f);
+		if (!most)
+			return 0;                       /* (too near to a tick: the next time) */
+		if (most > 1000000)
+			most /= 3;              /* (several at once: games' code is not so easy for it) */
+		if (most < 1000)
+			most = 1000;
+	}
+	return most;
+}
+
+static void v86_unlimit(int n)
+{
+	bool any = false;
+	memset(&lim[n], 0, sizeof lim[n]);
+	for (int i = 0; i < NVM; i++)
+		any |= slots[i].pid && lim[i].on;
+	pit_pieces(any);
+}
+
+static ULONG now(void) { return sv.hz_200 * 5966 + pit_part(); }
+
+static void limits(struct slot *s, struct lim *l)       /* the speed was changed */
+{
+	ULONG v = s->u->speed, m = fastest();
+	if (!v && l->on && pit_cut()) {         /* a moment without (the BIOS): the account stays open */
+		l->speed = s->u->pm << 31;
+		return;
+	}
+	if (v && l->on && l->was == (v | s->u->pm << 31)) {
+		l->speed = l->was;
+		return;
+	}
+	s->u->fastest = m;
+	if (!m)
+		return;                         /* (the next time) */
+	l->was = l->speed = v | s->u->pm << 31;
+	l->late = 0;
+	l->on = 0;
+	l->step = false;
+	if (v && v < m - m / 10) {
+		if (v <= steps && !s->u->pm) {
+			l->step = true;
+			l->left = v * 5;
+			l->hz = sv.hz_200;
+		} else {
+			if (m > 1000000)                /* a fast one begins every turn with cold caches: a third, as measured */
+				m /= 3;
+			else                            /* and games' code is slower than fastest()'s: Wing Commander's opening, beside DOSBox's */
+				m = m / 5 * 2;
+			ULONG on = v >= m ? 1193 : v < 1000000 ? 1193 * v / m : 1193 / 2;
+			l->on = on < 36 ? 36 : on;      /* 30 microseconds, or a part of the millisecond: shorter, and it only warms up */
+			l->ratio = m / (v / 16 + 1);    /* 16 times what the pause and it are to be together */
+			l->used = l->own = 0;
+			l->armed = l->begun = now();
+			l->asleep = false;
+		}
+	}
+	bool any = false;
+	for (int i = 0; i < NVM; i++)
+		any |= slots[i].pid && lim[i].on;
+	pit_pieces(any);
+}
+
+static _Noreturn void leave(struct slot *s, LONG why);
+
+static bool calm(void);                 /* a program is timing the joystick */
+static void slow(struct slot *s)        /* before the program goes on: is it its turn? */
+{
+	struct lim *l = &lim[s - slots];
+	if (l->speed != (s->u->speed | s->u->pm << 31))
+		limits(s, l);
+	if (l->step && s->u->speed) {
+		if (l->hz != sv.hz_200) {
+			ULONG all = s->u->speed * 5;
+			l->hz = sv.hz_200;
+			/* it never gets that far: this processor can't step so fast */
+			l->late = l->left > all / 8 && l->left < all ? l->late + 1 : 0;
+			if (l->late == 20) {
+				steps = (all - l->left) / 5;
+				l->speed = ~0u;
+				limits(s, l);
+				if (!l->step)
+					goto turns;
+			}
+			l->left = all;
+		}
+		while (!l->left && !calm()) {
+			__asm__ volatile("sti; hlt; cli" : : : "memory");
+			if (l->hz != sv.hz_200)
+				leave(s, VM_TICK);
+		}
+		return;
+	}
+turns:
+	if (!l->on || !s->u->speed || calm())
+		return;
+	while (!pit_cut()) {                            /* from the next tick on: until then it would run free */
+		ULONG h = sv.hz_200;
+		__asm__ volatile("sti; hlt; cli" : : : "memory");
+		if (h != sv.hz_200)
+			leave(s, VM_TICK);
+	}
+	ULONG t = now(), hz = sv.hz_200;
+	if (!l->asleep && l->used >= l->on) {           /* (used is what it really was: the timer can be late) */
+		ULONG off = (l->used < 6000 ? l->used : 6000) * l->ratio / 16, gone = t - l->begun;
+		off = off > gone ? off - gone : 0;      /* (what was done for it meanwhile was a pause, too) */
+		l->used = l->own = 0;
+		l->asleep = true;
+		l->until = t + (off > 30000 ? 30000 : off);
+		l->armed = t;
+	}
+	while (l->asleep) {
+		if ((LONG)(l->until - t) <= 0) {
+			l->asleep = false;
+			l->begun = t;
+			break;
+		}
+		pit_after(l->until - t);
+		__asm__ volatile("sti; hlt; cli" : : : "memory");
+		if (hz != sv.hz_200)
+			leave(s, VM_TICK);
+		t = now();
+	}
+	if ((LONG)(l->armed - t) <= 0 || l->turn != pit_turns) {                /* else the timer is still set for this turn: setting it takes longer than many a call */
+		pit_after(l->on - l->used);
+		t = now();
+		l->armed = t + l->on - l->used;
+		l->turn = pit_turns;
+	}
+	l->in = cycles ? tsc() : t;             /* (setting the timer takes as long as a short turn) */
+	l->inside = true;
+}
+
+/* A single step's trap. True: on with the next instruction. */
+/* The time goes by the processor's speed, but a port or the graphics card's memory takes as long as hundreds of
+ * instructions, and a game that sets all colours or copies a picture would wait for ever. Where it was interrupted tells
+ * what it was doing, more often than not: the interrupt comes when the slow instruction is through. */
+static ULONG stalls(const struct vm86 *u, const struct regs *r)         /* sixteenths of the time that count */
+{
+	const UBYTE *q = (const UBYTE *)(uintptr_t)(u->mem + ((((r->cs & 0xFFFF) << 4) + (r->eip & 0xFFFF)) & 0xFFFFF));
+	if ((r->eip & 0xFFFF) >= 2 && ((q[-1] >= 0xEC && q[-1] <= 0xEF) || (q[-2] >= 0xE4 && q[-2] <= 0xE7)))
+		/* Who waits for the retrace is to see it: it is there for 64 us, and a pause of a millisecond would miss it. */
+		return q[-1] >= 0xEC && q[-1] <= 0xED && (r->edx & 0xFFFF) == 0x3DA ? 0 : 1;    /* after IN or OUT */
+	const UBYTE *p = q;
+	if (*p == 0x26 || *p == 0x2E || *p == 0x66)
+		p++;
+	bool rep = *p == 0xF3 || *p == 0xF2, card = r->es >= 0xA000 && r->es < 0xC000;
+	if (rep && (p[1] & 0xFC) == 0x6C)
+		return 1;                               /* within REP INS or OUTS */
+	if (rep && card && (p[1] & 0xF4) == 0xA4)
+		return 1;                               /* within REP MOVS or STOS to the card */
+	return card || (r->ds >= 0xA000 && r->ds < 0xC000) ? 4 : 16;
+}
+
+void v86_out(void);
+void v86_out(void)                      /* first of all: what comes now is not its own time */
+{
+	if (cycles)
+		out_c = tsc();
+	else
+		out_t = now();
+}
+
+bool v86_step(struct regs *r);
+bool v86_step(struct regs *r)
+{
+	if (!(r->eflags & VM))
+		return false;
+	struct slot *s = mine();
+	if (!s || !lim[s - slots].step)
+		return false;
+	struct lim *l = &lim[s - slots];
+	if (l->left && --l->left)
+		return true;
+	return false;
+}
+
 static _Noreturn void run(struct slot *s)       /* from u's registers; interrupts are off */
 {
+	slow(s);
 	if (s->u->pm)
 		run_pm(s);
 	static struct v86frame f;
 	const struct vm86 *u = s->u;
 	f.r = (struct regs){ .edi = u->edi, .esi = u->esi, .ebp = u->ebp, .ebx = u->ebx, .edx = u->edx, .ecx = u->ecx,
 	                     .eax = u->eax, .eip = u->eip & 0xFFFF, .cs = u->cs & 0xFFFF,
-	                     .eflags = (u->eflags & TFL) | VM | IF | 2, .useresp = u->esp, .ss = u->ss & 0xFFFF };
+	                     .eflags = (u->eflags & TFL) | (lim[s - slots].step ? 0x100u : 0) | VM | IF | 2, .useresp = u->esp, .ss = u->ss & 0xFFFF };
 	f.es = u->es & 0xFFFF;
 	f.ds = u->ds & 0xFFFF;
 	f.fs = u->fs & 0xFFFF;
@@ -195,6 +437,7 @@ LONG v86_enter(struct regs *r, struct vm86 *u)
 		dir[0] = (ULONG)(uintptr_t)t | 7;
 		for (ULONG i = 0; i < 1024; i++)
 			t[i] = i < 256 + 16 ? (u->mem + (i & 255) * 4096) | 7 : low[i] & ~4u;
+		frame(t, u->mem, s->pid);
 		s->vga = u->vga;
 		if (u->vga) {
 			for (ULONG i = 0xA0; i < 0xC0; i++)
@@ -205,6 +448,25 @@ LONG v86_enter(struct regs *r, struct vm86 *u)
 		return VM_HWIRQ;
 	proc_kleave();                                  /* as if the call had returned */
 	run(s);
+}
+
+void v86_frame(ULONG v, const ULONG *p);
+void v86_frame(ULONG v, const ULONG *p)
+{
+	int pid = x86_curpid(), k;
+	for (k = 0; k < NVM && ems[k].pid != pid; k++)
+		;
+	for (int i = 0; k == NVM && i < NVM; i++)
+		if (!ems[i].pid)
+			k = i;
+	if (k == NVM)
+		return;
+	ems[k].pid = pid;
+	ems[k].v = v;
+	memcpy(ems[k].p, p, sizeof ems[k].p);
+	for (int i = 0; i < NVM; i++)
+		if (slots[i].pid == pid && slots[i].u)
+			frame(dirs[i][1], slots[i].u->mem, pid);
 }
 
 /* ---- traps from the program ------------------------------------------------------- */
@@ -257,6 +519,53 @@ static bool opl_quick(struct vm86 *u, UBYTE op, ULONG *eax, ULONG dx)
 	return true;
 }
 
+/* The game port, for programs. They take an axis's time in one of two ways. Most count how often they read until the
+ * bit falls: they get as many reads as a PC of that speed would do, exactly, however fast this one is. Some look at
+ * the timer meanwhile: for them real time goes by, and the speed limiter keeps still until they have it (slow()). */
+#include <tos/joy.h>
+bool joy_get(struct joy *j);
+static struct { bool there, busy, clock, timed; int other; UBYTE buttons, axes; ULONG reads, begun, n[4]; } gp;
+static ULONG joy_calm;                  /* no pauses until then */
+static bool calm(void) { return joy_calm && (LONG)(joy_calm - now()) > 0; }
+
+static void joy_begin(const struct vm86 *u)
+{
+	struct joy j = { .size = sizeof j };
+	ULONG v = u->speed && u->speed < 4000 ? u->speed : 4000;
+	if (u->fastest && u->fastest / 20 < v)
+		v = u->fastest / 20;
+	v = v < 480 ? 60 : v / 8;               /* reads a millisecond: about eight instructions for each */
+	gp.there = joy_get(&j);
+	gp.buttons = (UBYTE)(~(ULONG)j.buttons << 4);
+	gp.other = gp.clock != gp.timed ? gp.other + 1 : 0;     /* twice in a row: music may look at the timer, too */
+	if (gp.other == 2) {
+		gp.timed = gp.clock;
+		gp.other = 0;
+	}
+	gp.clock = false;
+	gp.busy = true;
+	gp.axes = (UBYTE)j.axes;
+	gp.reads = 0;
+	for (int i = 0; i < 4; i++) {           /* 24 to 1124 us, as 0 to 100 kOhm */
+		ULONG us = 24 + (ULONG)(j.axis[i] + 512) * 1100 / 1023;
+		gp.n[i] = !(j.axes >> i & 1) ? ~0u : gp.timed ? us * 1193 / 1000 : us * v / 1000 + 1;
+	}
+	gp.begun = now();
+	joy_calm = gp.timed ? gp.begun + 2000 : 0;
+}
+
+static ULONG joy_port(void)
+{
+	ULONG v = gp.buttons, n = gp.timed ? now() - gp.begun : gp.reads++;
+	if (!gp.there)
+		return 0xFF;
+	for (int i = 0; i < 4; i++)
+		if (n < gp.n[i])
+			v |= 1u << i;
+	gp.busy = (v & gp.axes) != 0;
+	return v;
+}
+
 /* The timer's channel 0 and the sound's place, by IN AL or OUT of AL: true if that is done */
 ULONG pit_part(void);                   /* cpu.c: how much of the 200 Hz tick has gone, of 5966 */
 static bool pit_quick(struct vm86 *u, bool in, ULONG port, ULONG *eax)
@@ -271,7 +580,8 @@ static bool pit_quick(struct vm86 *u, bool in, ULONG port, ULONG *eax)
 		if (!in || !u->pitdiv)
 			return false;
 		if (!(u->pitst & 1)) {
-latch:                  v = u->pitcount + (sv.hz_200 - u->pithz) * 5966 + pit_part();
+latch:                  gp.clock |= gp.busy;
+			v = u->pitcount + (sv.hz_200 - u->pithz) * 5966 + pit_part();
 			if (v >= u->pitdiv)             /* its interrupt comes with the next tick: not before that */
 				v = u->pitdiv - 1;
 			u->pitlatch = u->pithalf ? u->pitdiv - (v * 2) % u->pitdiv : u->pitdiv - v;
@@ -282,6 +592,13 @@ latch:                  v = u->pitcount + (sv.hz_200 - u->pithz) * 5966 + pit_pa
 		}
 		v = u->pitst & 2 ? u->pitlatch >> 8 : u->pitlatch;
 		u->pitst = u->pitst & 2 ? 0 : u->pitst | 2;
+		break;
+	case 0x201:
+		if (!in) {
+			joy_begin(u);
+			return true;
+		}
+		v = joy_port();
 		break;
 	case 0x0C:
 		if (in || !(u->dma1 & 0x10000))
@@ -368,6 +685,7 @@ static bool simple(struct vm86 *u)      /* the instruction at cs:eip, if it is o
  * POPF and IRET leave IF alone and say nothing, and most programs end with them what
  * CLI began. So after a CLI in 32-bit code the program goes step by step for a while,
  * and its PUSHF, POPF and IRET are looked at. False: the long way. */
+static bool woken;                      /* a POPF has just let a waiting interrupt in: v86_trap */
 bool v86_quick(struct regs *r);
 bool v86_quick(struct regs *r)
 {
@@ -443,7 +761,11 @@ bool v86_quick(struct regs *r)
 	if (u->eflags & IF)
 		u->step = 0;
 	r->eflags = (r->eflags & ~0x100u) | (u->step ? 0x100u : 0);
-	return true;                                    /* a waiting interrupt comes with the next tick, within 5 ms */
+	if (u->pending && (u->eflags & IF)) {           /* now, and not at the next tick: some have it off again at once, and always */
+		woken = true;
+		return false;
+	}
+	return true;
 }
 
 /* First in pc_trap for a frame from there. */
@@ -462,6 +784,26 @@ _Noreturn void v86_trap(struct regs *r, bool tick)
 	(void)arch_irq_save();
 	struct slot *s = mine();
 	struct vm86 *u = s->u;
+	struct lim *l = &lim[s - slots];
+	if (l->inside) {
+		l->inside = false;
+		if (cycles) {
+			ULONG d = out_c - l->in;
+			if (d < way)
+				way = d;
+			d -= way;
+			if (r->vec == 13) {     /* it wants something, a port most often. Some read one ten thousand times in a row, a dozen
+			                         * instructions for each; the time goes into the processor's finding its way back in */
+				ULONG some = d < 8 * way ? d : 8 * way;
+				d -= some - some / 16;
+			}
+			else if (d > 1024 && (r->eflags & VM))
+				d = d / 16 * stalls(s->u, r);
+			l->own += d;
+			l->used = l->own / cycles;
+		} else
+			l->used += out_t - l->in;
+	}
 	u->eax = r->eax; u->ebx = r->ebx; u->ecx = r->ecx; u->edx = r->edx;
 	u->esi = r->esi; u->edi = r->edi; u->ebp = r->ebp; u->esp = r->useresp;
 	u->eip = r->eip; u->cs = r->cs; u->ss = r->ss;
@@ -480,10 +822,16 @@ _Noreturn void v86_trap(struct regs *r, bool tick)
 			leave(s, VM_HWIRQ);
 		run(s);
 	}
+	if (woken) {
+		woken = false;
+		leave(s, VM_IRQ);
+	}
 	if (u->pm && r->vec != 14) {
 		u->vec = r->vec;
 		leave(s, r->vec == 13 ? VM_INSN : VM_TRAP);
 	}
+	if (r->vec == 1 && lim[s - slots].step)
+		run(s);
 	switch (r->vec) {
 	case 13:
 		if (!simple(u))

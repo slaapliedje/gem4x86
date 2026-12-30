@@ -258,6 +258,17 @@ void mmu_window(ULONG end) { vwin_end = paging ? end : 0; }
 
 static void vpage(ULONG v, pte_t to)
 {
+	if (v < ram_end && !(v >= 0x400000 && v < vwin_end)) {  /* the RAM's (X_VMEMS): only the place changes, not who may */
+		pte_t *e = entry(v);
+		*e = (*e & (PAGE - 1)) | (to & ~(pte_t)(PAGE - 1));
+#ifndef __x86_64__
+		if (odir && PT_ADDR(odir[v >> PT_SHIFT]) != PT_ADDR(pdir[v >> PT_SHIFT])) {
+			e = (pte_t *)PT_ADDR(odir[v >> PT_SHIFT]) + (v >> 12 & (PT_N - 1));
+			*e = (*e & (PAGE - 1)) | (to & ~(pte_t)(PAGE - 1));
+		}
+#endif
+		return;
+	}
 	*entry(v) = to;
 #ifndef __x86_64__
 	if (odir && PT_ADDR(odir[v >> PT_SHIFT]) != PT_ADDR(pdir[v >> PT_SHIFT]))
@@ -293,7 +304,7 @@ void arch_vmaps(const struct vmap *m, int n)
 	for (int i = 0; i < nvmaps; i++)
 		for (ULONG a = 0; a < vmaps[i].n; a += PAGE) {
 			ULONG v = vmaps[i].v + a;
-			vpage(v, v < vwin_end ? v | PT_P | PT_RW : 0);
+			vpage(v, v < vwin_end || v < ram_end ? v | PT_P | PT_RW : 0);
 		}
 	for (int i = 0; i < n; i++) {
 		vmaps[i] = m[i];

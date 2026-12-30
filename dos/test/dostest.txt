@@ -13,6 +13,8 @@ attribute 01, delete -5
   .            10 0
   ..           10 0
   B.TXT        00 21
+a dot at the end: 1, names are cut: 1
+a space is none: 1
 find ends with -18
 cwd \DTEST
 remove the current one 0
@@ -32,4 +34,6 @@ child of me: <one><two><words>
 exit code 50
 no such program: -1
 tail 3, ends with 0d, all memory ours 1
+keyboard: fa fa
+70 pictures take a second: 1
 float 3.1429

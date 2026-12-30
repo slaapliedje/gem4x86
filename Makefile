@@ -52,7 +52,7 @@ PC_CFLAGS := --target=i686-elf -march=$(MARCH) $(CSTD) $(WARN) $(INCS) \
              -ffreestanding -fno-pic -fno-stack-protector -fno-omit-frame-pointer \
              -mno-mmx -mno-sse -mno-80387 -O2 -g \
              -fsanitize=undefined -fno-sanitize=alignment -fsanitize-trap=undefined
-PC_SRC    := $(CORE_SRC) kernel/string.c kernel/pckeys.c arch/pc/pc.c arch/pc/cpu.c arch/pc/rtc.c arch/pc/sermouse.c arch/pc/pci.c arch/pc/ata.c arch/pc/atapi.c arch/pc/fdc.c arch/pc/ahci.c arch/pc/usb/usb.c arch/pc/usb/trackpad.c arch/pc/usb/uhci.c arch/pc/usb/ohci.c arch/pc/usb/ehci.c arch/pc/usb/xhci.c arch/pc/usb/storage.c $(addprefix arch/pc/snd/,snd.c sb.c cs423x.c gus.c mpu.c fm.c ac97.c es137x.c hda.c) $(addprefix arch/pc/net/,net.c inet.c clock.c remote.c e1000.c e100.c rtl8139.c rtl8169.c pcnet.c tulip.c el3.c ne2k.c nforce.c) arch/pc/report.c arch/pc/sensors.c arch/pc/gmux.c arch/pc/glide.c arch/pc/fb.c arch/pc/wc.c arch/pc/tdfx.c arch/pc/mmu.c arch/pc/v86.c arch/pc/vmio.c
+PC_SRC    := $(CORE_SRC) kernel/string.c kernel/pckeys.c arch/pc/pc.c arch/pc/cpu.c arch/pc/rtc.c arch/pc/sermouse.c arch/pc/joy.c arch/pc/pci.c arch/pc/ata.c arch/pc/atapi.c arch/pc/fdc.c arch/pc/ahci.c arch/pc/usb/usb.c arch/pc/usb/trackpad.c arch/pc/usb/uhci.c arch/pc/usb/ohci.c arch/pc/usb/ehci.c arch/pc/usb/xhci.c arch/pc/usb/storage.c $(addprefix arch/pc/snd/,snd.c sb.c cs423x.c gus.c mpu.c fm.c ac97.c es137x.c hda.c) $(addprefix arch/pc/net/,net.c inet.c clock.c remote.c e1000.c e100.c rtl8139.c rtl8169.c pcnet.c tulip.c el3.c ne2k.c nforce.c) arch/pc/report.c arch/pc/sensors.c arch/pc/gmux.c arch/pc/glide.c arch/pc/fb.c arch/pc/wc.c arch/pc/tdfx.c arch/pc/mmu.c arch/pc/v86.c arch/pc/vmio.c
 PC_OBJ    := $(PC_SRC:%.c=build/pc/%.o) build/pc/arch/pc/boot.o build/pc/arch/pc/vesablob.o build/pc/arch/pc/isr.o \
              $(call GD_OBJ,pc) build/pc/kernel/aesboot.o build/pc/kernel/m68kblob.o build/pc/kernel/dosblob.o build/pc/kernel/winblob.o
 # lwIP (third_party/lwip), as it came: only inet.c and it see its headers
@@ -313,6 +313,25 @@ cpanel:
 test-cpanel: pc apps
 	@tests/cpanel.sh
 
+.PHONY: games test-games
+games: build/games/GAMES.APP
+# (its encrypted connections are Manx's, https://github.com/slaapliedje/manx, whose sources are compiled along)
+MANX ?= $(abspath ../manx-tosx86)
+GAMES := games match qr signin json gog start router
+GMANX := $(patsubst $(MANX)/%.c,build/games/manx/%.o,$(wildcard $(MANX)/net/*.c $(MANX)/tls/*.c) $(MANX)/os/mem.c $(MANX)/os/os_files.c $(MANX)/os/config.c $(wildcard $(MANX)/os/tosx86/*.c))
+GINC  := -I$(MANX)/os -I$(MANX)/net -I$(MANX)/tls -I$(MANX)/third_party/bearssl/inc
+GCC   := PATH=$(TOSX86_SDK)/bin:$$PATH i386-tos-gcc -O2
+build/games/manx/%.o: $(MANX)/%.c
+	@mkdir -p $(@D)
+	$(GCC) -std=gnu99 -w -Wno-int-conversion -DMANX_TOS -DMANX_NO_C68K=1 -DMANX_BIG -DMANX_TLS13 -DMANX_VERSION='"0"' $(GINC) -c -o $@ $<
+build/games/GAMES.APP build/games/TGAMES.APP: $(GAMES:%=apps/games/%.c) dos/seal.c dos/seal.h $(wildcard apps/games/*.h) include/tos/glide.h include/tos/netinfo.h $(GMANX)
+	@mkdir -p $(@D)
+	$(GCC) -Wall $(if $(findstring TGAMES,$@),-DTEST) $(GINC) -o $@ $(GAMES:%=apps/games/%.c) dos/seal.c $(GMANX) $(MANX)/build/tosx86/libbearssl.a -lgem -lm
+test-games: pc apps
+	@tests/games.sh
+.PHONY: test-ipx
+test-ipx: pc apps
+	@tests/ipx.sh
 .PHONY: gotek test-gotek
 gotek: build/gotek/GOTEK.APP
 build/gotek/GOTEK.APP: apps/gotek/gotek.c apps/gotek/stick.c apps/gotek/stick.h

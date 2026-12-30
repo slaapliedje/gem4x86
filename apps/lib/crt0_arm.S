@@ -53,7 +53,7 @@ _start:
  * as it was. In supervisor mode (after Super) the svc takes lr: r12 keeps it. */
 	.text
 	.global gemdos, bios, xbios, trap2
-/* MiNTLib's osbind.h on TOS/x86 (mint/arch/x86trap.h) makes each trap such a call, under these names. */
+/* MiNTLib's osbind.h on gem4x86 (mint/arch/x86trap.h) makes each trap such a call, under these names. */
 	.global __x86_trap1, __x86_trap13, __x86_trap14
 __x86_trap1:
 gemdos:	mov	r12, lr

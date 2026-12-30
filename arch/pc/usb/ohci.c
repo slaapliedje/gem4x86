@@ -25,7 +25,7 @@
 struct ed { volatile ULONG ctl, tail, head, next; };
 struct td { volatile ULONG flags, buf, next, end; };
 struct bpipe { struct ed ed; struct td td[NTD]; };      /* a ring; the free one at tail is the next */
-struct pipe { struct ed ed; struct td td[2]; struct usbin *x; int cur; ULONG pad[2]; };     /* 64 bytes */
+struct pipe { struct ed ed; struct td td[2]; struct usbin *x; int cur; ULONG halts, pad; };     /* 64 bytes */
 
 struct ohci {
 	volatile UBYTE *r;
@@ -219,8 +219,16 @@ static void poll(struct usbhc *hc)
 	for (int i = 0; i < o->npipes; i++) {
 		struct pipe *p = &o->pipes[i];
 		struct td *t = &p->td[p->cur];
-		if ((p->ed.head & 1) || (p->ed.head & ~0xFu) != p->ed.tail)
-			continue;                       /* gone, or nothing yet */
+		if (p->ed.head & 1) {                   /* an error: the controller has halted it. Ten times a second it may try again, */
+			if (++p->halts % 20)            /* so that a mouse with one bad report isn't dead for ever (one that is gone just goes on failing) */
+				continue;
+			p->cur ^= 1;
+			p->ed.head = p->ed.tail | (p->ed.head & 2);
+			queue(p);
+			continue;
+		}
+		if ((p->ed.head & ~0xFu) != p->ed.tail)
+			continue;                       /* nothing yet */
 		int len = t->buf ? (int)(t->buf - bus(p->x->buf)) : p->x->size;
 		if (!(t->flags >> 28))
 			p->x->done(p->x, len);

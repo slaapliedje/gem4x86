@@ -2,6 +2,7 @@
 #ifndef RUNDOS_H
 #define RUNDOS_H
 
+#include <stddef.h>
 #include <tos/vm86.h>
 
 typedef unsigned char u8;
@@ -79,6 +80,8 @@ extern int in_bios;                     /* call_bios is running */
 void bios_fonts(void);                  /* after screen_init */
 int bios_irq(u32 raised);               /* the one that may come now, or -1 */
 void bios_irq_taken(int n);
+int mouse_waits(void);                  /* the program's mouse handler has something to hear */
+void mouse_tell(void);
 int mouse_cell(void);                   /* where its block is on the screen, or -1 */
 void bios_tick(void);                   /* at every VM_TICK */
 u32 port_in(u32 port, int size);
@@ -135,6 +138,30 @@ void opl_init(u32 rate);
 void opl_write(u32 r, u32 x);
 void opl_sample(int *left, int *right);
 
+/* shell.c: batch files */
+int shell_start(const char *name, const char *args);
+int shell_more(void);
+extern int shell_on, shell_quiet;
+extern u32 shell_level;
+char *dos_env(void);                    /* the environment of the shell's programs */
+size_t dos_env_size(void);
+int dos_run(const char *name, const char *args);        /* a DOS error, or 0: it is in cpu */
+void dos_drive(int d);
+void dos_low(u32 kb);
+void speed_set(const char *s);          /* DOSBox's cycles=: "auto", "max", "fixed 4000", "4000" */
+void speed_key(int up);
+
+/* ipx.c: the network of DOS games */
+int ipx_there(void);
+void ipx_tick(void);
+void ipx_service(void);
+int ipx_waits(void);
+void ipx_tell(void);
+void ipx_told(void);
+int ipx_command(const char *s);
+void ipx_close(void);
+void ipx_invited(const char *s);
+
 /* mem.c: XMS and EMS */
 void mem_init(void);
 void xms_service(void);
@@ -151,6 +178,7 @@ int dpmi_real_hlt(void);
 void dpmi_watch(void);
 int dpmi_depth(void);
 int dpmi_irq(int n);
+void dpmi_call(u32 cs, u32 ip, u32 ax, u32 es, u32 si); /* a far call in real mode, interrupts off */
 void dpmi_far(u32 cs, u32 ip, u32 ax, u32 bx, u32 cx, u32 dx, u32 si, u32 di);
 
 /* dos.c */

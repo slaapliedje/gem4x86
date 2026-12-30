@@ -51,14 +51,23 @@ with tempfile.TemporaryDirectory() as t:
         f.write(c)
     with open(t + "/grub.cfg", "w") as f:
         # A new kernel from tools/remote.py is started once: the mark is taken away before it runs.
+        # And "booting" is taken away by the kernel when it gets as far as the desktop (kernel/main.c): a start that
+        # finds it still there takes the version before, once.
         f.write(f"""set timeout=0
 set gfxpayload={mode}
 set k=TOS.ELF
-load_env -f /BOOT/GRUB/GRUBENV try_new
+load_env -f /BOOT/GRUB/GRUBENV try_new booting
 if [ "$try_new" = 1 ]; then
   set try_new=0
   save_env -f /BOOT/GRUB/GRUBENV try_new
   set k=TOSNEW.ELF
+elif [ "$booting" = 1 -a -f /BOOT/TOSOLD.ELF ]; then
+  set booting=0
+  save_env -f /BOOT/GRUB/GRUBENV booting
+  set k=TOSOLD.ELF
+else
+  set booting=1
+  save_env -f /BOOT/GRUB/GRUBENV booting
 fi
 multiboot /BOOT/$k {words} bootid={diskid:08x}
 boot

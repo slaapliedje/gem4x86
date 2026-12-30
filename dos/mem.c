@@ -1,7 +1,7 @@
 /*
  * Memory beyond the megabyte, for real-mode programs: XMS 2 (HIMEM.SYS) and
- * EMS 4.0 (EMM386), out of TOS's. An EMS page that is mapped is copied into
- * the page frame at D000, and back when another takes its place.
+ * EMS 4.0 (EMM386), out of TOS's. An EMS page that is mapped appears in the
+ * page frame at D000 by the page tables (X_VMEMS); a game does that thousands of times a second.
  */
 #include <stdio.h>
 #include <string.h>
@@ -122,45 +122,38 @@ void xms_service(void)                  /* the far call INT 2Fh, 4310h gives out
 #define EP 16384u
 #define NEH 64
 
-static struct { u8 *at; u32 pages; int used, saved; char name[8]; u32 keep[4]; } eh[NEH];
+static struct { u8 *at; void *block; u32 pages; int used, saved; char name[8]; u32 keep[4]; } eh[NEH];
 static u32 map[4];                      /* handle << 16 | page, plus 1 << 31; 0: nothing */
 static u32 emax;
 
 static u8 *epage(u32 m) { return m ? eh[m >> 16 & 0x7FFF].at + (m & 0xFFFF) * EP : NULL; }
 
-static void put(int p, u32 m)
+static void frame(void)                 /* the processor's page table does it: nothing is copied */
 {
-	u8 *f = mem + FRAME * 16 + (u32)p * EP;
-	if (map[p] == m)
-		return;
-	if (map[p])
-		memcpy(epage(map[p]), f, EP);
-	map[p] = m;
-	for (int q = 0; m && q < 4; q++)                /* the same page is somewhere else too */
-		if (q != p && map[q] == m) {
-			memcpy(f, mem + FRAME * 16 + (u32)q * EP, EP);
-			return;
-		}
-	if (m)
-		memcpy(f, epage(m), EP);
+	unsigned long at[4];
+	for (int p = 0; p < 4; p++) at[p] = (unsigned long)epage(map[p]);
+	(void)__x86_trap14((long)X_VMEMS, (long)(mem + FRAME * 16), (long)at);
 }
 
-static void sync(void)                  /* the pages have what the frame has */
+static void put(int p, u32 m)
 {
-	for (int p = 0; p < 4; p++)
-		if (map[p])
-			memcpy(epage(map[p]), mem + FRAME * 16 + (u32)p * EP, EP);
+	if (map[p] == m)
+		return;
+	map[p] = m;
+	frame();
 }
-static void again(void)
+
+/* whole pages of the processor's, for that */
+static void *pages(u8 **at, u32 n)
 {
-	for (int p = 0; p < 4; p++)
-		if (map[p])
-			memcpy(mem + FRAME * 16 + (u32)p * EP, epage(map[p]), EP);
+	void *b = n ? (void *)Mxalloc((long)(n * EP + 4095), 3) : NULL;
+	*at = b ? (u8 *)(((unsigned long)b + 4095) & ~4095ul) : NULL;
+	return b;
 }
 
 static u32 efree(void)
 {
-	u32 used = 0, n = avail() / EP;
+	u32 used = 0, n = avail() > 8192 ? (avail() - 8192) / EP : 0;
 	for (int i = 0; i < NEH; i++)
 		used += eh[i].used ? eh[i].pages : 0;
 	if (!emax)
@@ -188,7 +181,7 @@ static u32 ealloc(u32 n)                /* a handle, or -error */
 		;
 	if (i == NEH) return (u32)-0x85;
 	if (n > efree()) return (u32)-0x88;
-	eh[i].at = n ? (u8 *)Mxalloc((long)(n * EP), 3) : NULL;
+	eh[i].block = pages(&eh[i].at, n);
 	if (n && !eh[i].at) return (u32)-0x88;
 	eh[i].pages = n;
 	eh[i].used = 1;
@@ -228,7 +221,8 @@ int ems_service(void)
 		for (int p = 0; p < 4; p++)
 			if (map[p] && (map[p] >> 16 & 0x7FFF) == h)
 				map[p] = 0;
-		if (eh[h].at) (void)Mfree(eh[h].at);
+		frame();
+		if (eh[h].at) (void)Mfree(eh[h].block);
 		eh[h].used = 0;
 		break;
 	case 0x46: SETAL(0x40); break;
@@ -291,16 +285,18 @@ int ems_service(void)
 	case 0x51: {
 		if (!hok(h)) { e = 0x83; break; }
 		n = BX;
-		u8 *m = n ? (u8 *)Mxalloc((long)(n * EP), 3) : NULL;
+		u8 *m;
+		void *b = pages(&m, n), *old = eh[h].block;
 		if (n && !m) { e = 0x88; break; }
-		sync();
 		if (m && eh[h].at) memcpy(m, eh[h].at, (n < eh[h].pages ? n : eh[h].pages) * EP);
-		if (eh[h].at) (void)Mfree(eh[h].at);
 		eh[h].at = m;
+		eh[h].block = b;
 		eh[h].pages = n;
 		for (int p = 0; p < 4; p++)
 			if (map[p] && (map[p] >> 16 & 0x7FFF) == h && (map[p] & 0xFFFF) >= n)
 				map[p] = 0;
+		frame();
+		if (old) (void)Mfree(old);
 		break;
 	}
 	case 0x53:
@@ -322,7 +318,6 @@ int ems_service(void)
 	}
 	case 0x57: {
 		u32 a = LIN(cpu.ds, SI), len = M32(a);
-		sync();
 		u8 *from = eplace(M8(a + 4), M16(a + 5), M16(a + 7), M16(a + 9), len);
 		u8 *to = eplace(M8(a + 11), M16(a + 12), M16(a + 14), M16(a + 16), len);
 		if (!from || !to) { e = 0x8A; break; }
@@ -334,7 +329,6 @@ int ems_service(void)
 				to[n] = from[n];
 				from[n] = t;
 			}
-		again();
 		break;
 	}
 	case 0x58:

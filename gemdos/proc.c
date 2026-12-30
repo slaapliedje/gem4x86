@@ -565,6 +565,23 @@ long x86_vmap(ulong v, ulong p, ulong n)        /* X_VMAP */
 		__builtin_memset((void *)v, 0, n);
 	return 0;
 }
+long x86_vmems(ulong v, const ulong *p);
+long x86_vmems(ulong v, const ulong *p)         /* X_VMEMS */
+{
+	struct proc *me = curproc;
+	if (!arch_vmaps || !me->user || (v & 4095) || !mp_owns(v, 0x10000) || (me->nvmap && (me->nvmap != 4 || me->vmap[0].v != v)))
+		return -32;
+	for (int i = 0; i < 4; i++)
+		if ((p[i] & 4095) || (p[i] && !mp_owns(p[i], 0x4000)))
+			return -40;
+	unsigned long s = arch_irq_save();
+	for (ulong i = 0; i < 4; i++)
+		me->vmap[i] = (struct vmap){ v + i * 0x4000, p[i] ? p[i] : v + i * 0x4000, 0x4000 };
+	me->nvmap = 4;
+	arch_vmaps(me->vmap, me->nvmap);
+	arch_irq_restore(s);
+	return 0;
+}
 _Bool mp_owned(struct proc *p, ulong a, ulong n);
 /* A fault of a Windows program: where it wants to hear of it, if its stack can take the news; 0: nowhere */
 ulong x86_winexc(ulong sp);

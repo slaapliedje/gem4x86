@@ -14,5 +14,6 @@ struct glide_card {
 /* op 0 (struct glide_card *): take the card: 1, or 0
  *    1 (port | bytes << 16 | write << 24, value): one access to the card's ports, the VGA's, or its PCI configuration
  *    2: give it back: the screen has its mode again
- *    3: bit 0: does somebody have it? The rest counts how often it was taken: the mode was set again since then */
+ *    3: bit 0: does somebody have it? The rest counts how often it was taken: the mode was set again since then
+ *    4: is there a card? Its id as above, or 0; anybody may ask */
 #endif

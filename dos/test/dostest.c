@@ -61,6 +61,14 @@ static void files(void)
 	_dos_setfileattr("DTEST\\B.TXT", 0);
 	for (n = _dos_findfirst("DTEST\\*.*", _A_SUBDIR, &f); !n; n = _dos_findnext(&f))
 		printf("  %-12s %02x %ld\n", f.name, f.attrib & 0x1F, f.attrib & 0x10 ? 0L : f.size);
+	h = open("DTEST\\B.", O_CREAT | O_RDWR | O_BINARY, 0600); close(h);     /* a dot at the end is none */
+	n = open("DTEST\\B", O_RDONLY); printf("a dot at the end: %d", n == h); if (n >= 0) close(n);
+	h = open("DTEST\\LONGERNAME.TEXT", O_CREAT | O_RDWR | O_BINARY, 0600); close(h);
+	n = open("DTEST\\LONGERNA.TEX", O_RDONLY); printf(", names are cut: %d\n", n == h); if (n >= 0) close(n);
+	h = open("DTEST\\SP .TXT", O_CREAT | O_RDWR | O_BINARY, 0600); close(h);
+	n = open("DTEST\\SP.TXT", O_RDONLY); printf("a space is none: %d\n", n == h); if (n >= 0) close(n);
+	remove("DTEST\\SP.TXT");
+	remove("DTEST\\B"); remove("DTEST\\LONGERNA.TEX");
 	printf("find ends with %d\n", (r.w.dx = 0, dos(0x4F00)));
 	chdir("DTEST"); getcwd(b, 64); printf("cwd %s\n", b + 2);
 	printf("remove the current one %d\n", remove("B.TXT"));
@@ -156,6 +164,29 @@ int main(int argc, char **argv)
 	printf("no such program: %d\n", spawnl(P_WAIT, "NOSUCH.EXE", "x", NULL));
 	e = MK_FP(_psp, 0x80); i = e[0];
 	printf("tail %d, ends with %02x, all memory ours %d\n", i, e[1 + i], *(unsigned far *)MK_FP(_psp, 2) >= 0x9FFF);
+	{       /* the keyboard's lights: it answers each byte */
+		int i, k, a[2];
+		_disable();
+		for (k = 0; k < 2; k++) {
+			outp(0x60, k ? 0 : 0xED);
+			for (i = 0; i < 30000 && !(inp(0x64) & 1); i++) ;
+			a[k] = i < 30000 ? inp(0x60) : -1;
+		}
+		_enable();
+		printf("keyboard: %02x %02x\n", a[0], a[1]);
+	}
+	{       /* the picture comes 60 to 75 times a second */
+		unsigned long far *t = MK_FP(0x40, 0x6C), t0;
+		int i, st = *(int far *)MK_FP(0x40, 0x63) + 6;
+		for (t0 = *t; *t == t0; ) ;
+		t0 = *t;
+		for (i = 0; i < 70; i++) {
+			while (!(inp(st) & 8)) ;
+			while (inp(st) & 8) ;
+		}
+		t0 = *t - t0;
+		printf("70 pictures take a second: %d\n", t0 >= 15 && t0 <= 23);
+	}
 	printf("float %.4f\n", 22.0 / 7.0);
 	return 0;
 }

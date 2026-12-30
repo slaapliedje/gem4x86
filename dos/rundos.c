@@ -35,6 +35,43 @@ u32 hz200(void) { return (u32)Ssystem(S_GETLVAL, 0x4BA, 0); }
 /* Let others run. The timer has gone on meanwhile, in the kernel: the main
  * loop looks before the program continues. */
 static int napped;
+/* The speed the program gets (the limiter is the kernel's, arch/pc/v86.c). As in DOSBox "auto" means 3000 for a program in
+ * real mode, and all there is for one in protected mode. */
+static u32 speed_want;
+static int speed_auto;
+
+void speed_set(const char *s)
+{
+	const char *n = strpbrk(s, "0123456789");
+	speed_auto = 0;
+	speed_want = 0;
+	while (*s == ' ' || *s == '=')
+		s++;
+	if (!strncasecmp(s, "auto", 4) && !n)
+		speed_auto = 1;
+	else if (n && !strchr(n, '%'))
+		speed_want = (u32)atoi(n);
+}
+
+static void speed_now(void)
+{
+	cpu.speed = in_bios ? 0 : speed_want ? speed_want : speed_auto && !cpu.pm ? 3000 : 0;    /* (the BIOS isn't the game) */
+}
+
+void speed_key(int up)                  /* a fifth more or less */
+{
+	char b[80];
+	speed_now();
+	u32 v = cpu.speed ? cpu.speed : cpu.fastest ? cpu.fastest : 100000;
+	v = up ? v + v / 5 + 1 : v - v / 6;
+	if (v < 100)
+		v = 100;
+	speed_auto = 0;
+	speed_want = cpu.fastest && v >= cpu.fastest ? 0 : v;
+	sprintf(b, "DOS program: speed %u of %u", (unsigned)speed_want, (unsigned)cpu.fastest);
+	(void)__x86_trap14(0x5612L, (long)b);
+}
+
 void nap(void)
 {
 	(void)Fselect(5, 0L, 0L, 0L);
@@ -212,8 +249,13 @@ void step(void)
 	}
 	if ((cpu.eflags & FL_I) && !in_bios && bios_irq(irqs) >= 0)
 		take_irq();
-	cpu.pending = !in_bios && bios_irq(irqs) >= 0;
+	else if ((cpu.eflags & FL_I) && !in_bios && mouse_waits())
+		mouse_tell();
+	else if ((cpu.eflags & FL_I) && !in_bios && ipx_waits())
+		ipx_tell();
+	cpu.pending = !in_bios && (bios_irq(irqs) >= 0 || mouse_waits() || ipx_waits());
 	dpmi_watch();
+	speed_now();
 	snd_before();
 	pit_before();
 	long why = __x86_trap14((long)X_VM86, (long)&cpu);

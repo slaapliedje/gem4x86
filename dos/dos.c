@@ -9,6 +9,7 @@
 #include <osbind.h>
 #include <mintbind.h>
 #include "rundos.h"
+#include "drives.h"
 
 #define FIRST   0x0800u                 /* the first memory block; what is below is "DOS" */
 #define TOP     0xA000u
@@ -17,6 +18,7 @@
 #define PARA(n) (((n) + 15) >> 4)
 
 static u32 psp;                         /* the running program's */
+static u32 shell_psp;                   /* its parent's: dos_init, shell.c */
 static u32 dta_s, dta_o;
 static u32 exitcode, strategy;
 static int verify, breakflag, lasterr, drive;
@@ -147,6 +149,36 @@ static int doserr(long e)               /* GEMDOS's -33 is DOS's 2, and so on */
 	return e <= -32 && e >= -90 ? (int)(-e - 31) : e == -13 ? 19 : e == -2 ? 21 : 31;
 }
 
+static void dos_names(char *p)          /* every name as DOS sees it: "V." is V, and what is behind the 8th and the 3rd sign isn't there */
+{
+	char *o = p;
+	if (p[0] && p[1] == ':')
+		o = p += 2;
+	while (*p) {
+		int n = 0, dot = 0;
+		if (*p == '\\') { *o++ = *p++; continue; }
+		if (*p == '.' && (p[1] == '.' || p[1] == '\\' || !p[1])) {      /* . and .. */
+			while (*p == '.')
+				*o++ = *p++;
+			continue;
+		}
+		for (; *p && *p != '\\'; p++) {
+			if (*p == '.') {
+				if (dot)
+					break;
+				dot = 1;
+				n = 0;
+				if (p[1] && p[1] != '\\')
+					*o++ = '.';
+			} else if (*p != ' ' && n++ < (dot ? 3 : 8))   /* ("BLUEMAX .D01" has no space for DOS either) */
+				*o++ = *p;
+		}
+		while (*p && *p != '\\')
+			p++;
+	}
+	*o = 0;
+}
+
 static char *path(u32 seg, u32 off)     /* GEMDOS takes no / */
 {
 	static char p[2][160];
@@ -160,6 +192,7 @@ static char *path(u32 seg, u32 off)     /* GEMDOS takes no / */
 			o[n++] = c;
 	}
 	o[n] = 0;
+	dos_names(o);
 	return o;
 }
 
@@ -577,6 +610,13 @@ static int finish(u32 code, u32 how, u32 keep)          /* the running program e
 		dpmi_end();
 	}
 	depth--;
+	if (depth <= 0 && shell_on) {           /* the batch file goes on */
+		psp = shell_psp;
+		set_dta(psp, 0x80);
+		shell_level = code & 0xFF;
+		if (shell_more())
+			top_level();
+	}
 	if (depth <= 0)
 		quit((int)(code & 0xFF));
 	cpu = levels[depth].regs;
@@ -1380,6 +1420,12 @@ int dos_service(int n)
 			SET16(cpu.ebx, STUBS + 4 * 0xF3);
 			return DONE;
 		}
+		if (AX == 0x7A00 && ipx_there()) {
+			SETAL(0xFF);
+			cpu.es = ROM;
+			SET16(cpu.edi, STUBS + 4 * 0xF6);
+			return DONE;
+		}
 		if (AX == 0x1687) {                     /* DPMI 0.9, 32-bit programs too */
 			SETAX(0);
 			SET16(cpu.ebx, 1);
@@ -1409,6 +1455,34 @@ void dos_quit(void)
 			(void)Fclose((short)sft[i].tos);
 }
 
+char *dos_env(void) { return (char *)mem + shell_psp * 16 + 256; }
+size_t dos_env_size(void) { return 1024; }
+/* DOSBox's loadfix: so many KB below the next program are taken, for programs that can't be at the very bottom. 0: free again */
+void dos_low(u32 kb)
+{
+	static u32 seg;
+	if (seg)
+		M16((seg - 1) * 16 + 1) = 0;
+	seg = kb ? alloc(kb * 64, 8) : 0;
+}
+void dos_drive(int d) { (void)Dsetdrv((short)d); drive = d; }
+
+int dos_run(const char *name, const char *args)
+{
+	static u8 t[130];
+	size_t l = strlen(args);
+	if (l > 125)
+		l = 125;
+	if (l && args[0] != ' ') {                      /* DOS's begins with the space */
+		t[1] = ' ';
+		memcpy(t + 2, args, l);
+		l++;
+	} else
+		memcpy(t + 1, args, l);
+	t[0] = (u8)l;
+	return load(name, 0, 0, t, 0);
+}
+
 void dos_init(const char *prog, const char *tail, char **env)
 {
 	u32 a = FIRST * 16;
@@ -1433,7 +1507,7 @@ void dos_init(const char *prog, const char *tail, char **env)
 		sft[i] = (struct sft){ 1, -1, dev[i], 2 };
 		M8(shell * 16 + 0x18 + (u32)i) = (u8)i;
 	}
-	psp = shell;
+	psp = shell_psp = shell;
 	u32 room = 1024 - 140, n = 0;
 	for (; env && *env; env++) {
 		u32 l = (u32)strlen(*env) + 1;
@@ -1459,18 +1533,12 @@ void dos_init(const char *prog, const char *tail, char **env)
 	strcpy((char *)mem + e + n, "PATH=C:\\");
 	set_dta(shell, 0x80);
 
-	static u8 t[130];
-	size_t l = strlen(tail);
-	if (l > 125)
-		l = 125;
-	if (l && tail[0] != ' ') {                      /* DOS's begins with the space */
-		t[1] = ' ';
-		memcpy(t + 2, tail, l);
-		l++;
-	} else
-		memcpy(t + 1, tail, l);
-	t[0] = (u8)l;
-	int r = load(prog, 0, 0, t, 0);
+	int r = shell_start(prog, tail);
+	if (r == 1)
+		return;
+	if (r == 0)
+		quit(0);
+	r = dos_run(prog, tail);
 	if (r) {
 		trouble(r == 8 ? "%s needs more memory" : "can't load %s", prog);
 		quit(255);

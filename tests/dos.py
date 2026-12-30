@@ -28,7 +28,7 @@ for f in (b + ".sock",):
 open(b + ".log", "w").close()
 show = E.get("DISPLAY_QEMU")
 snd = ["-audiodev", "wav,id=snd,path=" + E["WAV"] if E.get("WAV") else "pa,id=snd", "-device", "intel-hda", "-device", "hda-output,audiodev=snd"] if show or E.get("WAV") else []
-q = subprocess.Popen(["qemu-system-i386", "-m", E.get("MEM", "64"), "-kernel", "build/pc/tos.elf", "-append",
+q = subprocess.Popen(["qemu-system-i386", "-vga", "std,retrace=precise", "-m", E.get("MEM", "64"), "-kernel", "build/pc/tos.elf", "-append",
     "tee fb=%sx%s %s" % (E.get("RES", "640x480"), "16" if "gem" in E.get("BOOT", "").split() and E.get("DEPTH", "8") == "8" else E.get("DEPTH", "8"), E.get("BOOT", "")), "-rtc", "base=localtime",
     "-drive", f"file={b}.img,format=raw,if=ide", *([] if show else ["-display", "none"]), "-no-reboot",
     "-debugcon", "file:" + b + ".log", *snd, "-monitor", f"unix:{b}.sock,server,nowait"], stderr=subprocess.DEVNULL)

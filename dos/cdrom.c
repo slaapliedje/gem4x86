@@ -6,6 +6,7 @@
 #include <string.h>
 #include <osbind.h>
 #include "rundos.h"
+#include "drives.h"
 #include <tos/cdimage.h>
 
 #define FRAMES 588u                     /* in a block; 75 blocks a second */
@@ -21,7 +22,7 @@ static u32 from, to, next;              /* blocks: what is played; to be read ne
 static u32 phase, inc;
 static u8 chan[8] = { 0, 255, 1, 255, 2, 0, 3, 0 };     /* for each output its input and volume */
 
-static int drive(void) { return (int)(__x86_trap14((long)X_CDIMAGE, 0L, 0L) & 0xFF); }
+static int drive(void) { return drv_dos((int)(__x86_trap14((long)X_CDIMAGE, 0L, 0L) & 0xFF)); }
 
 static int look(void)                   /* the disc's tracks; 0: none */
 {

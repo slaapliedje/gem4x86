@@ -300,8 +300,80 @@ static void pit_init(unsigned hz)
  * the timer itself the first time after a tick, by the processor's own counter
  * from there on where it has one: the timer's ports take microseconds. */
 ULONG pit_part(void);
+/* For the speed limiter (v86.c) the tick is cut into pieces: channel 0 counts one piece after the other (mode 0, which goes
+ * on counting below 0, so nothing is lost), and only when 5966 are together it was a tick. */
+static ULONG piece, gone;               /* the piece it counts, 0: whole ticks, by itself; what went before it in this tick */
+static bool pieces;                     /* wanted */
+
+static ULONG count0(void)
+{
+	outb(0x43, 0);
+	ULONG v = inb(0x40);
+	return v | (ULONG)inb(0x40) << 8;
+}
+
+extern ULONG pit_turns;
+ULONG pit_turns;                        /* how often it was set */
+static void piece_go(ULONG n)
+{
+	pit_turns++;
+	piece = n < 6 ? 6 : n;
+	outb(0x43, 0x30);
+	outb(0x40, (UBYTE)piece);
+	outb(0x40, (UBYTE)(piece >> 8));
+	gone += 3;                              /* what that took */
+}
+
+void pit_pieces(bool on);
+void pit_pieces(bool on) { pieces = on; }       /* from the next tick on */
+bool pit_cut(void);
+bool pit_cut(void) { return piece != 0; }
+
+/* The next interrupt is to come in n counts, or at the tick's end. Interrupts are off. */
+void pit_after(ULONG n);
+void pit_after(ULONG n)
+{
+	if (!piece)
+		return;
+	ULONG v = count0();
+	if (!v || v > 5966)
+		return;                         /* it has just come */
+	gone += piece - v;
+	ULONG rest = gone < 5966 ? 5966 - gone : 6;
+	piece_go(n < rest ? n : rest);
+}
+
+static bool pit_fired(void)             /* the interrupt: was it a tick? */
+{
+	if (!piece) {
+		if (pieces) {
+			gone = 0;
+			piece_go(5960);
+		}
+		return true;
+	}
+	ULONG v = count0();
+	if (v && v <= 5966)
+		return false;                   /* from the piece before: this one still counts */
+	gone += piece + (-v & 0xFFFF);
+	bool tick = gone >= 5966;
+	if (tick)
+		gone -= 5966;
+	if (tick && !pieces) {
+		piece = 0;
+		pit_init(200);
+		return true;
+	}
+	piece_go(gone < 5966 ? 5966 - gone : 6);
+	return tick;
+}
+
 static ULONG timer_part(void)
 {
+	if (piece) {
+		ULONG c = count0(), g = gone + (c && c <= 5966 ? piece - c : piece);
+		return g > 5965 ? 5965 : g;
+	}
 	outb(0x43, 0);
 	ULONG v = inb(0x40);
 	v |= (ULONG)inb(0x40) << 8;
@@ -554,15 +626,21 @@ static bool emulate_386(struct regs *r)
 LONG v86_enter(struct regs *r, struct vm86 *u);         /* arch/pc/v86.c */
 void v86_common(void);
 bool v86_quick(struct regs *r);
+bool v86_step(struct regs *r);
+void v86_out(void);
 _Noreturn void v86_trap(struct regs *r, bool tick);
 #endif
 void pc_trap(struct regs *r);
 void pc_trap(struct regs *r)
 {
+	bool tick = true;
 #ifndef __x86_64__
 	/* a DOS program's (arch/pc/v86.c): virtual 8086 mode, or a selector of its LDT */
 	bool vm = (r->eflags & 0x20000) || (r->cs & 4);
 	if (vm) {
+		v86_out();
+		if (r->vec == 1 && v86_step(r))
+			return;
 		if (v86_quick(r))
 			return;
 		v86_common();
@@ -576,6 +654,10 @@ void pc_trap(struct regs *r)
 		exception(r);
 	} else if (R_VEC(r) < 48) {
 		int irq = (int)R_VEC(r) - 32;
+#ifndef __x86_64__
+		if (irq == 0)
+			tick = pit_fired();
+#endif
 		idle_irq();
 		if (irq == 7 || irq == 15) {        /* spurious? check the in-service bit */
 			outb(irq == 7 ? PIC1 : PIC2, 0x0B);
@@ -593,7 +675,9 @@ void pc_trap(struct regs *r)
 			outb(PIC2, 0x20);
 		outb(PIC1, 0x20);
 		random_event(stamp() ^ (ULONG)irq << 28);
-		if (irq == 0) {
+		if (irq == 0 && !tick)
+			;                       /* a piece of one */
+		else if (irq == 0) {
 			idle_tick();
 			bios_tick();
 			fdc_tick();
@@ -662,8 +746,8 @@ void pc_trap(struct regs *r)
 	}
 #ifndef __x86_64__
 	if (vm)
-		v86_trap(r, r->vec == 32);
-	else if (r->vec == 32 && (r->cs & 3) == 3) {    /* its own stack is left alone: who knows what it keeps there */
+		v86_trap(r, r->vec == 32 && tick);
+	else if (r->vec == 32 && tick && (r->cs & 3) == 3) {    /* its own stack is left alone: who knows what it keeps there */
 		ULONG t = x86_winslice(r->useresp);
 		if (t)
 			(void)to_windows(r, 32, 0, t);

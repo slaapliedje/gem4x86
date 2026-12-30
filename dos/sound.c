@@ -421,6 +421,8 @@ void snd_tick(void)
 	if (ahead > N / 2) {                            /* we were late */
 		wr = pos;
 		ahead = 0;
+		if (lead < rate / 10)                   /* a slow disk, for one: more is kept ready from now on */
+			lead += rate / 50;
 	}
 	cd_tick(rate);
 	static int ve = 32768, vm = 32768, vc = 32768, turn;

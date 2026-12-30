@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <osbind.h>
+#include "../include/tos/joy.h"
 #include "rundos.h"
 
 #define VIDEO 0xB8000u
@@ -235,6 +236,58 @@ static int video(void)
 
 static u8 kbd_data;                     /* port 60h */
 static int kbd_full;
+static u8 kbd_say[8];                   /* what the keyboard or its controller answers, before the next key */
+static int kbd_told, kbd_said;           /* its interrupt was raised for the first of them; the last thing read was one: this */
+static int kbd_nsay, kbd_want;          /* kbd_want: what the next byte to port 60h belongs to: a keyboard's command, or 1: the controller */
+
+static u32 kbd_heard(void)              /* the first of them is taken */
+{
+	kbd_said = 0x100 | kbd_say[0];
+	kbd_told = 0;
+	kbd_nsay--;
+	for (int i = 0; i < kbd_nsay; i++) kbd_say[i] = kbd_say[i + 1];
+	return kbd_said & 0xFF;
+}
+
+static void kbd_answer(int n, u32 a, u32 b, u32 c)
+{
+	u32 v[3] = { a, b, c };
+	for (int i = 0; i < n && kbd_nsay < 8; i++) kbd_say[kbd_nsay++] = (u8)v[i];
+}
+
+/* A byte for the keyboard. Programs with a driver of their own set its lights and wait for each FAh (Allegro: ten times
+ * over, a hundred thousand reads of port 64h, when none comes). */
+static void kbd_command(u32 v)
+{
+	int w = kbd_want;
+	kbd_want = 0;
+	if (w == 1) return;                     /* the controller's settings */
+	if (w) {                                /* the lights, the rate, the set of codes */
+		if (w == 0xF0 && !v) kbd_answer(2, 0xFA, 2, 0);
+		else kbd_answer(1, 0xFA, 0, 0);
+		return;
+	}
+	switch (v) {
+	case 0xED: case 0xF3: case 0xF0: kbd_want = (int)v; kbd_answer(1, 0xFA, 0, 0); break;
+	case 0xEE: kbd_answer(1, 0xEE, 0, 0); break;
+	case 0xF2: kbd_answer(3, 0xFA, 0xAB, 0x41); break;      /* (translated, as everything else) */
+	case 0xFF: kbd_nsay = 0; kbd_answer(2, 0xFA, 0xAA, 0); break;
+	case 0xF4: case 0xF5: case 0xF6: kbd_answer(1, 0xFA, 0, 0); break;
+	default: kbd_answer(1, 0xFE, 0, 0);
+	}
+}
+
+static void kbd_controller(u32 v)
+{
+	kbd_want = 0;
+	switch (v) {
+	case 0x20: kbd_answer(1, 0x45, 0, 0); break;
+	case 0xAA: kbd_answer(1, 0x55, 0, 0); break;
+	case 0xAB: kbd_answer(1, 0, 0, 0); break;
+	case 0xD0: kbd_answer(1, 0xDF, 0, 0); break;
+	case 0x60: case 0xD1: case 0xD2: case 0xD3: case 0xD4: kbd_want = 1; break;
+	}
+}
 static u32 in_service, mask;            /* the interrupt controller */
 
 static const char plain[] = "\0\0331234567890-=\b\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
@@ -336,6 +389,12 @@ static void key_service(void)           /* INT 9 */
 	u32 c = kbd_data & 0x7F;
 	int rel = kbd_data & 0x80, ext = prefix;
 	u8 bit = 0;
+	if (kbd_nsay || kbd_said) {             /* an answer, no key */
+		if (kbd_nsay)
+			kbd_heard();
+		in_service &= ~2u;
+		return;
+	}
 	kbd_full = 0;
 	in_service &= ~2u;
 	if (kbd_data == 0xE0) {
@@ -423,6 +482,10 @@ static struct {
 	struct vm86 back;
 } ms = { .x1 = 639, .y1 = 199, .hidden = 1 };
 
+#define NWAIT 16
+static struct mev { u32 events; int b, x, y, mx, my; } wait_[NWAIT];
+static int nwait;
+
 static void mouse_tick(void)
 {
 	long m[3];
@@ -446,28 +509,47 @@ static void mouse_tick(void)
 			else ms.releases[i]++;
 		}
 	ms.b = b;
-	/* the program's own handler: a far call to it, back through the stub of interrupt F1 */
-	if ((ms.events & ms.mask) && !ms.calling && cpu.pm && (cpu.eflags & FL_I) && !in_service) {
-		ms.calling = 1;
-		dpmi_far(ms.seg, ms.off, ms.events & ms.mask, (u32)ms.b, (u32)ms.x, (u32)ms.y, (u32)ms.mx, (u32)ms.my);
-		ms.calling = 0;
-	} else if ((ms.events & ms.mask) && !ms.calling && (cpu.eflags & FL_I) && !in_service) {
-		ms.back = cpu;
-		ms.calling = 1;
-		SET16(cpu.esp, SP - 4);
-		M16(LIN(cpu.ss, SP)) = STUBS + 4 * 0xF1;
-		M16(LIN(cpu.ss, SP + 2)) = ROM;
-		SETAX(ms.events & ms.mask);
-		SET16(cpu.ebx, ms.b);
-		SET16(cpu.ecx, ms.x);
-		SET16(cpu.edx, ms.y);
-		SET16(cpu.esi, ms.mx);
-		SET16(cpu.edi, ms.my);
-		cpu.ds = 0;
-		cpu.cs = ms.seg;
-		cpu.eip = ms.off;
+	if (!ms.mask)
+		nwait = 0;
+	else if (ms.events & ms.mask) {         /* moves are put together, a button's each stay by themselves */
+		struct mev e = { ms.events, ms.b, ms.x, ms.y, ms.mx, ms.my };
+		if (nwait && ((e.events | wait_[nwait - 1].events) == 1 || nwait == NWAIT)) {
+			e.events |= wait_[nwait - 1].events;
+			nwait--;
+		}
+		wait_[nwait++] = e;
 	}
 	ms.events = 0;
+}
+
+int mouse_waits(void) { return nwait && ms.mask && !ms.calling && !in_service; }
+
+/* The program's own handler hears of it, as soon as interrupts are on: many games have them off nearly always. A far
+ * call, back through the stub of interrupt F1. */
+void mouse_tell(void)
+{
+	struct mev e = wait_[0];
+	nwait--;
+	memmove(wait_, wait_ + 1, (size_t)nwait * sizeof e);
+	ms.calling = 1;
+	if (cpu.pm) {
+		dpmi_far(ms.seg, ms.off, e.events & ms.mask, (u32)e.b, (u32)e.x, (u32)e.y, (u32)e.mx, (u32)e.my);
+		ms.calling = 0;
+		return;
+	}
+	ms.back = cpu;
+	SET16(cpu.esp, SP - 4);
+	M16(LIN(cpu.ss, SP)) = STUBS + 4 * 0xF1;
+	M16(LIN(cpu.ss, SP + 2)) = ROM;
+	SETAX(e.events & ms.mask);
+	SET16(cpu.ebx, e.b);
+	SET16(cpu.ecx, e.x);
+	SET16(cpu.edx, e.y);
+	SET16(cpu.esi, e.mx);
+	SET16(cpu.edi, e.my);
+	cpu.ds = 0;
+	cpu.cs = ms.seg;
+	cpu.eip = ms.off;
 }
 
 static int mode_w = 640, mode_h = 200, cell_w = 8;      /* the mouse's coordinates */
@@ -582,13 +664,19 @@ void bios_tick(void)
 			backlog++;
 	}
 	snd_tick();
+	ipx_tick();
 	if (dpmi_depth() > 1 && backlog > 1)
 		backlog = 1;                    /* a handler that is slower than its timer: ticks are lost */
 	if (backlog && dpmi_depth() < 2 && !(in_service & 1) && !(mask & 1)) {
 		backlog--;
 		irq_raise(0);
 	}
-	if (!kbd_full && !(in_service & 2) && !(mask & 2)) {
+	if (kbd_nsay) {                         /* it interrupts for each answer too */
+		if (!kbd_told && !(in_service & 2) && !(mask & 2)) {
+			kbd_told = 1;
+			irq_raise(1);
+		}
+	} else if (!kbd_full && !(in_service & 2) && !(mask & 2)) {
 		long k = __x86_trap14((long)X_VMINPUT, 2L);
 		if (k >= 0) {
 			/* Ctrl-Alt-Del, whoever has the keyboard interrupt: out of here */
@@ -597,8 +685,13 @@ void bios_tick(void)
 			held = k & 0x80 ? held & ~bit : held | bit;
 			if (k == 0x53 && held == 3)
 				quit(255);
+			if ((k == 0x57 || k == 0x58) && held == 1) {    /* Ctrl-F11, Ctrl-F12: slower, faster */
+				speed_key(k == 0x58);
+				return;
+			}
 			kbd_data = (u8)k;
 			kbd_full = 1;
+			kbd_said = 0;
 			irq_raise(1);
 		}
 	}
@@ -692,9 +785,15 @@ static u32 in8(u32 p)
 		return v & 0xFF;
 	}
 	case 0x42: return hz200() & 0xFF;
-	case 0x60: kbd_full = 0; return kbd_data;
+	case 0x60:
+		if (kbd_nsay)
+			return kbd_heard();
+		if (kbd_said)
+			return kbd_said & 0xFF;
+		kbd_full = 0;
+		return kbd_data;
 	case 0x61: port61 ^= 0x10; return port61;       /* the refresh bit toggles */
-	case 0x64: return 0x14u | (u32)(kbd_full != 0);
+	case 0x64: return 0x14u | (u32)(kbd_full || kbd_nsay);
 	case 0x71: {
 		u32 t = (u32)Tgettime(), d = (u32)Tgetdate();
 		switch (cmos_i & 0x7F) {
@@ -724,10 +823,19 @@ static u32 in8(u32 p)
 		if (crtc_i == 0x0F) return pos & 0xFF;
 		return crtc[crtc_i & 63];
 	}
-	case 0x3DA: {                                   /* retrace: comes and goes */
-		static u32 n;
+	case 0x3DA: {                                   /* retrace: 70 times a second, for a few reads; programs count time by it */
+		static u32 n, frame_, left_;
+		u32 f = hz200() * 7 / 20;
 		n++;
-		return (n >> 2 & 1) | (n % 64 < 4 ? 9u : 0);
+		if (f != frame_) {
+			frame_ = f;
+			left_ = 16;
+		}
+		if (left_) {
+			left_--;
+			return 9;
+		}
+		return n >> 2 & 1;
 	}
 	}
 	return 0xFF;
@@ -743,6 +851,8 @@ static void out8(u32 p, u32 v)
 	if (snd_out(p, v))
 		return;
 	switch (p) {
+	case 0x60: kbd_command(v & 0xFF); break;
+	case 0x64: kbd_controller(v & 0xFF); break;
 	case 0x20:
 		if ((v & 0x98) == 0x08) {       /* what to read: drivers on interrupt 7 ask if it was a real one */
 			if (v & 2)
@@ -879,6 +989,24 @@ int bios_service(int n)
 			set_carry(0);
 			return DONE;
 		}
+		case 0x84: {                    /* the joystick: DX 0 buttons, 1 axes */
+			struct joy j = { .size = sizeof j };
+			if (DX > 1 || __x86_trap14((long)X_JOY, (long)&j, 0L, 0L) != 1)
+				break;
+			if (!DX)
+				SETAL(~(u32)j.buttons << 4 & 0xF0);
+			else {
+				u32 v[4];
+				for (int i = 0; i < 4; i++)
+					v[i] = j.axes >> i & 1 ? (u32)(j.axis[i] + 512) * 25 / 64 + 8 : 0;
+				SETAX(v[0]);
+				SET16(cpu.ebx, v[1]);
+				SET16(cpu.ecx, v[2]);
+				SET16(cpu.edx, v[3]);
+			}
+			set_carry(0);
+			return DONE;
+		}
 		case 0x88: SETAX(0); set_carry(0); return DONE;
 		case 0x4F: return DONE;
 		}
@@ -894,6 +1022,9 @@ int bios_service(int n)
 	case 0x67: return ems_service();
 	case 0xF3: xms_service(); return DONE;
 	case 0xF5: dpmi_enter(); return STAY;
+	case 0x7A: if (!ipx_there()) return -1; ipx_service(); return DONE;
+	case 0xF6: ipx_service(); return DONE;
+	case 0xF7: ipx_told(); return STAY;
 	case 0xF1:                              /* the mouse handler is back */
 		if (ms.calling) {
 			cpu = ms.back;
@@ -904,12 +1035,16 @@ int bios_service(int n)
 	return -1;
 }
 
+static int joystick;
+
 void bios_init(void)
 {
 	for (u32 n = 0; n < 256; n++) {
 		u32 a = ROM * 16 + STUBS + 4 * n;
 		M8(a) = 0xF4;                           /* hlt; iret */
 		M8(a + 1) = 0xCF;
+		if (n == 0xF6)                          /* IPX: a far call */
+			M8(a + 1) = 0xCB;
 		if (n == 8) {                           /* hlt; int 1Ch; iret */
 			M8(a + 1) = 0xCD;
 			M8(a + 2) = 0x1C;
@@ -924,7 +1059,8 @@ void bios_init(void)
 	memcpy(mem + 0xFFFF5, "01/01/92\0\374", 10);
 	M8(0xFFFF0) = 0xCD;                             /* reset: INT 19h */
 	M8(0xFFFF1) = 0x19;
-	M16(0x410) = 0x0026;                            /* mouse, maths chip, 80 columns in colour */
+	{ struct joy j = { .size = sizeof j }; joystick = __x86_trap14((long)X_JOY, (long)&j, 0L, 0L) == 1; }
+	M16(0x410) = joystick ? 0x1026 : 0x0026;                            /* mouse, maths chip, 80 columns in colour */
 	M16(0x413) = 640;
 	M16(0x41A) = M16(0x41C) = M16(0x480) = 0x1E;
 	M16(0x482) = 0x3E;

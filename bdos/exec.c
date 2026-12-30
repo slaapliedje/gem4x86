@@ -145,9 +145,12 @@ static long makepd(ulong need, const char *tail, const char *env, ulong flags, c
 	return (long)pd;
 }
 
-static int called_com(const char *p)
+static int called_com(const char *p)    /* or a batch file, or DOSBox's settings: dos/shell.c */
 {
 	ulong n = len(p);
+	if ((n > 4 && p[n - 4] == '.' && (p[n - 3] | 32) == 'b' && (p[n - 2] | 32) == 'a' && (p[n - 1] | 32) == 't') ||
+	    (n > 5 && p[n - 5] == '.' && (p[n - 4] | 32) == 'c' && (p[n - 3] | 32) == 'o' && (p[n - 2] | 32) == 'n' && (p[n - 1] | 32) == 'f'))
+		return 1;
 	return n > 4 && p[n - 4] == '.' && (p[n - 3] | 32) == 'c' && (p[n - 2] | 32) == 'o' && (p[n - 1] | 32) == 'm';
 }
 

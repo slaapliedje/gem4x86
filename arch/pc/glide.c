@@ -18,6 +18,16 @@ static ULONG ports;
 static int owner = -1;
 static ULONG times;                     /* how often it was taken */
 
+static ULONG there(void)                 /* a card we could give: device << 16 | vendor, or 0 */
+{
+	for (int i = 0; i < pci_count(); i++) {
+		const struct pcidev *d = pci_dev(i);
+		if (d->vendor == 0x121A && (d->device == 3 || d->device == 5 || d->device == 9))
+			return (ULONG)d->device << 16 | d->vendor;
+	}
+	return 0;
+}
+
 static bool take(struct glide_card *g)
 {
 	bool isio;
@@ -67,6 +77,8 @@ LONG glide_xbios(LONG op, ULONG a, ULONG b)
 		return !(a & 3) && a >= sv.membot && a <= sv.phystop - sizeof *g && g->size == (LONG)sizeof *g &&
 		       scr_lent_to(x86_curpid()) && take(g);
 	}
+	if (op == 4)
+		return (LONG)there();
 	if (op == 3)
 		return (LONG)(times << 1) | (owner >= 0);
 	if (owner < 0 || owner != x86_curpid())

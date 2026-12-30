@@ -164,7 +164,7 @@ static LONG find(const char *path)              /* one more of files */
 
 /* ---- the drive ------------------------------------------------------------------------ */
 
-static LONG sectors(const struct file *f, ULONG s, ULONG n, UBYTE *p)
+static LONG direct(const struct file *f, ULONG s, ULONG n, UBYTE *p)
 {
 	for (int i = f->run; i < f->run + f->n && n; i++) {
 		if (s >= runs[i].n) {
@@ -180,6 +180,44 @@ static LONG sectors(const struct file *f, ULONG s, ULONG n, UBYTE *p)
 		s = 0;
 	}
 	return n ? ESECNF : E_OK;
+}
+
+/* Films and speech are read a few KB at a time, one behind the other, fifty times a second. Each time the disk would be
+ * waited for, so what follows is read along, 64 KB at once. */
+#define AHEAD 128
+static UBYTE along[512 * AHEAD] __attribute__((aligned(16)));
+static const struct file *along_f;
+static ULONG along_s, along_n, next_s;
+
+static LONG sectors(const struct file *f, ULONG s, ULONG n, UBYTE *p)
+{
+	LONG r;
+	ULONG all = (f->bytes + 511) / 512;
+	if (f != along_f) {
+		along_f = f;
+		along_n = 0;
+		next_s = ~0u;
+	}
+	bool follows = s <= next_s && next_s - s <= 8;  /* (raw blocks begin inside a sector: that one comes twice) */
+	next_s = s + n;
+	if (n > AHEAD / 2)
+		return direct(f, s, n, p);
+	if (s >= along_s && s + n <= along_s + along_n) {
+		memcpy(p, along + 512 * (s - along_s), 512 * n);
+		return E_OK;
+	}
+	if (!follows || s >= all)
+		return direct(f, s, n, p);
+	ULONG k = all - s < AHEAD ? all - s : AHEAD;
+	if (k < n)
+		return direct(f, s, n, p);
+	along_n = 0;
+	if ((r = direct(f, s, k, along)) < 0)
+		return direct(f, s, n, p);
+	along_s = s;
+	along_n = k;
+	memcpy(p, along, 512 * n);
+	return E_OK;
 }
 
 /* n blocks of a track, len bytes of each */
@@ -384,18 +422,16 @@ static LONG load(const char *p)
 {
 	static const UBYTE sync[12] = { 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0 };
 	static UBYTE vd[2048];
-	int l = 0;
 	LONG r;
 	nfiles = nruns = ntracks = 0;
+	along_f = NULL;
 	if ((r = find(p)) < 0)
 		return r;
-	while (p[l])
-		l++;
-	if (l > 4 && p[l - 4] == '.' && (p[l - 3] & 0xDF) == 'C' && (p[l - 2] & 0xDF) == 'U' && (p[l - 1] & 0xDF) == 'E') {
+	if (files[0].bytes < 32 * 2048) {       /* no disc is that small: it is a list of tracks, .CUE, or .INS at GOG */
 		if ((r = cue(p)) < 0)
 			return r;
 	} else {
-		if (files[0].bytes < 32 * 2048 || (r = sectors(&files[0], 0, 1, sec)) < 0)
+		if ((r = sectors(&files[0], 0, 1, sec)) < 0)
 			return EDRVNR;
 		bool raw = !memcmp(sec, sync, 12);
 		tracks[0] = (struct track){ 0, 0, 0, 0, raw ? 2352 : 2048, raw ? sec[15] == 2 ? 24 : 16 : 0 };

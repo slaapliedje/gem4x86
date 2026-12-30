@@ -493,7 +493,7 @@ static void draw_tos(OBJECT *tree, WORD idx, WORD x, WORD y, WORD vh, WORD f)
 static int tos_look(WORD type, WORD d3, WORD vh)
 {
     return d3 && tv(vh)->look == LK_TOS4 && ((type >= G_BOX && type <= G_BOXTEXT) || (type >= G_IBOX && type <= G_TITLE))
-        && type != G_IMAGE && type != G_USERDEF && !xv_penmap_on(vh);
+        && type != G_IMAGE && type != G_USERDEF && type != G_ICON && !xv_penmap_on(vh);
 }
 #endif
 

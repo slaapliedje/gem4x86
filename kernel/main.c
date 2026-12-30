@@ -427,6 +427,24 @@ static void b3_mouse(void)
 	kprintf("B3: VMOUSE.PRG ended (%ld)\n", rc);
 }
 
+/* GRUB's mark that this start is under way (tools/mkboot.py): it has come far enough, the next one takes the same kernel */
+static void boot_done(void)
+{
+	static char b[1024];
+	LONG h = Fopen("C:\\BOOT\\GRUB\\GRUBENV", 2), n;
+	if (h < 0)
+		return;
+	n = Fread(h, sizeof b, b);
+	for (LONG i = 0; i + 10 <= n; i++)
+		if (!memcmp(b + i, "\nbooting=1", 10)) {
+			b[i + 9] = '0';
+			if (Fseek(0, h, 0) == 0)
+				(void)Fwrite(h, (ULONG)n, b);
+			break;
+		}
+	Fclose(h);
+}
+
 /* C:\AUTO\*.PRG in directory order, as TOS runs them before the desktop. */
 static void auto_folder(void)
 {
@@ -501,6 +519,8 @@ void kmain(void)
 			}
 		}
 	}
+	if (dos)
+		boot_done();
 	/* B4: the AES and desktop, as TOS runs exec_os after the AUTO folder */
 	if (dos && fb.base && cmdline_has("gem")) {
 		/* Frank Bullen's XGEM is the AES, VDI and desktop; it takes the screen at 16 or 32 bits a pixel */
