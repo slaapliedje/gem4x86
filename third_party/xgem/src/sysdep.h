@@ -105,13 +105,26 @@ static inline int tas_try(volatile char *lock)
     char was = (char)0x80;
     __asm__ volatile ("xchgb %0,%1" : "+q"(was), "+m"(*lock) : : "memory");
     return was == 0;
+#elif defined(__arm__)
+    unsigned int was, busy;
+    do __asm__ volatile ("ldrexb %0,[%2]\n\tstrexb %1,%3,[%2]"
+                         : "=&r"(was), "=&r"(busy) : "r"(lock), "r"(0x80u) : "memory");
+    while (busy);
+    __asm__ volatile ("dmb" : : : "memory");
+    return was == 0;
 #else
     if (*lock) return 0;
     *lock = (char)0x80;
     return 1;
 #endif
 }
-static inline void tas_release(volatile char *lock) { *lock = 0; }
+static inline void tas_release(volatile char *lock)
+{
+#ifdef __arm__
+    __asm__ volatile ("dmb" : : : "memory");
+#endif
+    *lock = 0;
+}
 
 /* Interrupt mask helpers for the very few places that need them. */
 static inline unsigned short irq_off(void)
