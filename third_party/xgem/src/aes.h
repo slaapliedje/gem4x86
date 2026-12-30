@@ -342,6 +342,11 @@ void  ws_pick_menu(WORD ws);
 #define TH_MAGIC   XTH_MAGIC
 #define TH_AMIGA13 XTH_AMIGA13
 #define TH_AMIGA20 XTH_AMIGA20
+#define TH_WIN31   XTH_WIN31
+#define TH_WIN95   XTH_WIN95
+#define TH_CDE     XTH_CDE
+#define TH_WMAKER  XTH_WMAKER
+#define TH_SUNSET  XTH_SUNSET
 #define TH_N       XTH_N
 #ifdef XGEM_THEMES
 #define TH(w_)     (G.ws[w_].theme)
@@ -351,7 +356,8 @@ void  ws_pick_menu(WORD ws);
 
 /* What the drawing code switches on: the theme resolved against the
  * workspace's colours (TOS 4 and MagiC are only 3D with 16 colours). */
-enum { LK_FLAT, LK_TOS4, LK_MAGIC, LK_AMIGA13, LK_AMIGA20 };
+enum { LK_FLAT, LK_TOS4, LK_MAGIC, LK_AMIGA13, LK_AMIGA20,
+       LK_WIN31, LK_WIN95, LK_CDE, LK_WMAKER, LK_SUNSET };     /* from LK_WIN31 on: aes_wind.c's own gadgets */
 typedef struct {
     WORD look, is3d;
     WORD face, light, shadow, outline, text, dim;   /* 3D/frame pens        */

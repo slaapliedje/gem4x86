@@ -77,7 +77,8 @@ dclick=250
 #@falcon # workspace=640x480x2,,,Text,tos2
 
 # Theme for new workspaces (each workspace can change it from the popup on
-# its name in the menu bar): tos4, tos2, magic, amiga13, amiga20
+# its name in the menu bar): tos4, tos2, magic, amiga13, amiga20, win31,
+# win95, cde, wmaker, sunset
 theme=tos4
 
 # GDOS bitmap fonts made available through vst_load_fonts

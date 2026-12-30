@@ -45,7 +45,12 @@
 #define XTH_MAGIC     2     /* MagiC                                       */
 #define XTH_AMIGA13   3     /* AmigaOS 1.3 Workbench                       */
 #define XTH_AMIGA20   4     /* AmigaOS 2.0 Workbench                       */
-#define XTH_N         5
+#define XTH_WIN31     5     /* Windows 3.1                                 */
+#define XTH_WIN95     6     /* Windows 95/98                               */
+#define XTH_CDE       7     /* CDE (Motif)                                 */
+#define XTH_WMAKER    8     /* Window Maker (NeXTSTEP)                     */
+#define XTH_SUNSET    9     /* Sunset: XGEM's own, warm and gradient       */
+#define XTH_N         10
 #define XG_THEME      191   /* intin[0]=ws, [1]=theme (-1 = query) -> intout[0]=theme */
 #define XGI_THEME     0x5849  /* appl_getinfo: out1 = theme of the caller's workspace */
 #define XM_THEME      0x5854  /* message to programs on a workspace whose theme changed:

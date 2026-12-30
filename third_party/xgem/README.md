@@ -177,10 +177,18 @@ background. XDesk follows with matching icons.
 | `magic` | MagiC: grey 3D with 16 colours; on the active window a rule either side of the centred title; black wedge sizing gadget; dotted menu separators; green dithered desktop |
 | `amiga13` | AmigaOS 1.3 Workbench, drawn from measurements of real Workbench screens: white title bars with two double-line blue rules (solid on the active window, broken on the others); separate "to back" and "to front" depth gadgets at Workbench width; square-and-dot close gadget; shaft-and-arms scroll arrows; overlapping-box sizing gadget; blue scroll channel with a white knob; menus blue on white, highlighted orange on black |
 | `amiga20` | AmigaOS 2.x Workbench, measured the same way: bevelled title bars, blue when active and grey otherwise; upright close box; zoom box left of the depth gadget, which sits outermost; white highlights in the gadgets of the active window, grey in the others; chevron scroll arrows grouped in the corner with the white-wedge sizing gadget; black-outlined knob, white when active; black menu bar with grey titles, black drop-downs with white text, highlighted white with blue text; grey 3D buttons even in 4 colours |
+| `win31` | Windows 3.1: navy title bars with the name centred (white with black text when inactive); the system menu box on the left, minimize and maximize arrows on the right; grey 3D buttons; a light checkered scroll channel; menus highlighted navy; grey desktop |
+| `win95` | Windows 95: windows bevelled all round; navy title bar with a bold name on the left (grey when inactive); minimize, maximize and close buttons on the right; the sizing grip; grey menus highlighted navy; teal desktop |
+| `cde` | CDE (Motif): every part a raised panel; the active frame dusty rose, the others slate blue; window menu bar on the left, minimize and maximize squares on the right; sunken scroll trough, grooved knob; slate menus; steel-blue backdrop |
+| `wmaker` | Window Maker (NeXTSTEP): black title bar with white text (grey when inactive); miniaturize on the left, close on the right; scroll arrows together at the corner; dimpled knob; slate-purple desktop |
+| `sunset` | XGEM's own: an orange-to-magenta title bar with shadowed white text, peach frames and menus, plum desktop |
 
 The Amiga themes put the Workbench colours into pens 0–3, so GEM programs
 on that workspace come out white on blue (1.3) or black on grey (2.0) like
 Amiga programs; switching back to a TOS theme restores the TOS colours.
+The other desktops leave every pen alone: their colours are true-colour
+pens beyond the first 16, so they need 16 or 32 bits a pixel; with 16
+colours they make do with TOS's, with fewer they look like TOS 2.
 In AmigaOS 2.0, icons sit in raised boxes as on Workbench (pressed in when
 selected) with their labels on the backdrop; XDesk leaves room for them.
 Amiga gadget artwork is drawn pixel for pixel at Amiga hires size, which is

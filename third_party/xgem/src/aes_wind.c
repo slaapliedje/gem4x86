@@ -56,7 +56,10 @@ static void geom_for(WORD ws, LONG kind, const GRECT *o, WGEOM *g)
     WORD gw = s->gw, gh = s->gh, x = o->g_x, y = o->g_y, W = o->g_w - 1, H = o->g_h - 1;
     WORD y0 = y, rcx, bry, start, end;     /* W/H exclude the heavy right/bottom edge */
     WORD look = th_get(ws)->look;
-    int grouped = look == LK_AMIGA20;      /* Workbench 2: arrows together at the corner */
+    int grouped = look == LK_AMIGA20 || look == LK_WMAKER;     /* Workbench 2, NeXT: arrows together at the corner */
+    /* Windows 95 and Window Maker close at the right; Windows, CDE minimize there */
+    int close_r = look == LK_WIN95 || look == LK_WMAKER;
+    int icon_r = look == LK_WIN31 || look == LK_WIN95 || look == LK_CDE;
 
     kmemset(g, 0, sizeof *g);
     g->tb = (kind & (NAME | CLOSER | FULLER | MOVER)) != 0;
@@ -72,12 +75,20 @@ static void geom_for(WORD ws, LONG kind, const GRECT *o, WGEOM *g)
         WORD cw_ = gw, fw_ = gw, dw_ = gw;
         if (look == LK_AMIGA13) { cw_ = wbx(ws, 22); fw_ = wbx(ws, 22); dw_ = 2 * wbx(ws, 22); }
         if (look == LK_AMIGA20) { cw_ = wbx(ws, 19); fw_ = wbx(ws, 22); dw_ = wbx(ws, 24); }
-        if (kind & CLOSER) { rset(&g->closer, x, y0, cw_, gh); g->name.g_x += cw_ - 1; g->name.g_w -= cw_ - 1; }
-        if (kind & SMALLER) {               /* iconifier: left, next to the closer */
+        if ((kind & CLOSER) && !close_r) { rset(&g->closer, x, y0, cw_, gh); g->name.g_x += cw_ - 1; g->name.g_w -= cw_ - 1; }
+        if ((kind & SMALLER) && !icon_r) {  /* iconifier: left, next to the closer */
             rset(&g->iconify, g->name.g_x, y0, gw, gh);
             g->name.g_x += gw - 1; g->name.g_w -= gw - 1;
         }
-        {
+        if (look >= LK_WIN31) {
+            /* right end, outermost first: the closer, fuller, iconifier
+             * where the theme has them there, then depth */
+            WORD rx = x + W;
+            if ((kind & CLOSER) && close_r) { rx -= gw; rset(&g->closer, rx, y0, gw, gh); g->name.g_w -= gw - 1; rx++; }
+            if (kind & FULLER) { rx -= gw; rset(&g->fuller, rx, y0, gw, gh); g->name.g_w -= gw - 1; rx++; }
+            if ((kind & SMALLER) && icon_r) { rx -= gw; rset(&g->iconify, rx, y0, gw, gh); g->name.g_w -= gw - 1; rx++; }
+            if (kind & XK_DEPTH) { rx -= gw; rset(&g->depth, rx, y0, gw, gh); g->name.g_w -= gw - 1; }
+        } else {
             /* right end, outermost first: fuller then depth (TOS, MagiC);
              * the Amiga has its depth gadget outermost, zoom inside it */
             WORD rx = x + W, k;
@@ -545,10 +556,173 @@ static void wb2_panel(WORD vh, const THEME *t, const GRECT *r, WORD face, int in
     vline(vh, x2, y1, y2, in ? t->light : t->shadow);
 }
 
+/* ------------------------------------------------------------------
+ * The other desktops: Windows 3.1 and 95, CDE (Motif), Window Maker
+ * (NeXTSTEP) and Sunset.  Gadgets are bevelled buttons with line-drawn
+ * glyphs; Windows 95 and Window Maker put smaller buttons on the title
+ * bar's own colour.
+ */
+static int other(const THEME *t) { return t->look >= LK_WIN31; }
+
+/* Windows 95's two-step bevel: white and black outside, the face's own
+ * light and grey inside */
+static void w95_bevel(WORD vh, const THEME *t, const GRECT *r, WORD face, int in)
+{
+    WORD x1 = r->g_x, y1 = r->g_y, x2 = r->g_x + r->g_w - 1, y2 = r->g_y + r->g_h - 1;
+    if (r->g_w <= 3 || r->g_h <= 3) return;
+    xv_fill(vh, r, face, 1, 1, MD_REPLACE);
+    hline(vh, x1, x2, y1, in ? t->outline : t->light);
+    vline(vh, x1, y1, y2, in ? t->outline : t->light);
+    hline(vh, x1, x2, y2, in ? t->light : t->outline);
+    vline(vh, x2, y1, y2, in ? t->light : t->outline);
+    hline(vh, x1 + 1, x2 - 1, in ? y1 + 1 : y2 - 1, t->shadow);
+    vline(vh, in ? x1 + 1 : x2 - 1, y1 + 1, y2 - 1, t->shadow);
+}
+
+static void o_bevel(WORD vh, const THEME *t, const GRECT *r, WORD face, int in)
+{
+    if (t->look == LK_WIN95) w95_bevel(vh, t, r, face, in);
+    else if (t->look == LK_CDE) {       /* Motif: no outline, the light and dark edges only */
+        GRECT o = *r;
+        wb2_panel(vh, t, r, face, in);
+        o.g_x++; o.g_y++; o.g_w -= 2; o.g_h -= 2;
+        if (o.g_w > 2 && o.g_h > 2) {
+            hline(vh, o.g_x, o.g_x + o.g_w - 1, o.g_y, in ? t->shadow : t->light);
+            vline(vh, o.g_x, o.g_y, o.g_y + o.g_h - 1, in ? t->shadow : t->light);
+            hline(vh, o.g_x, o.g_x + o.g_w - 1, o.g_y + o.g_h - 1, in ? t->light : t->shadow);
+            vline(vh, o.g_x + o.g_w - 1, o.g_y, o.g_y + o.g_h - 1, in ? t->light : t->shadow);
+        }
+    } else tbevel(vh, t, r, face, in);
+}
+
+/* a 2-pixel cross in b */
+static void cross(WORD ws, WORD vh, const GRECT *b, WORD col)
+{
+    WORD i, n = b->g_h, ax = xaspect(ws);
+    for (i = 0; i < n; i++) {
+        WORD dx = (WORD)((long)(b->g_w - 2 * ax) * i / (n > 1 ? n - 1 : 1));
+        xv_fill(vh, &(GRECT){ b->g_x + dx, b->g_y + i, 2 * ax, 1 }, col, 1, 1, MD_REPLACE);
+        xv_fill(vh, &(GRECT){ b->g_x + b->g_w - 2 * ax - dx, b->g_y + i, 2 * ax, 1 }, col, 1, 1, MD_REPLACE);
+    }
+}
+
+static void o_glyph(WORD ws, WORD vh, const THEME *t, const GRECT *r, WORD glyph, WORD col)
+{
+    GRECT b;
+    WORD u = r->g_h - 8;
+    if (u < 3) u = 3;
+    switch (glyph) {
+    case GL_UP: case GL_DOWN: case GL_LEFT: case GL_RIGHT:
+        arrow(ws, vh, r, glyph, col);
+        return;
+    case GL_CLOSE:
+        if (t->look == LK_WIN31) {          /* the system menu: a white bar with a shadow */
+            sq(ws, r, 3, 0, 0, &b);
+            b.g_w = r->g_w * 3 / 5; b.g_x = r->g_x + (r->g_w - b.g_w) / 2 - 1;
+            xv_fill(vh, &(GRECT){ b.g_x + 2, b.g_y + 2, b.g_w, b.g_h }, t->shadow, 1, 1, MD_REPLACE);
+            xv_fill(vh, &b, t->light, 1, 1, MD_REPLACE);
+            xv_frame(vh, &b, t->outline, 1);
+        } else if (t->look == LK_CDE) {     /* the window menu: a raised bar */
+            sq(ws, r, 4, 0, 0, &b);
+            b.g_w = r->g_w * 3 / 5; b.g_x = r->g_x + (r->g_w - b.g_w) / 2;
+            o_bevel(vh, t, &b, t->face, 0);
+        } else {
+            sq(ws, r, u, 0, 0, &b);
+            cross(ws, vh, &b, col);
+        }
+        return;
+    case GL_FULL:
+        if (t->look == LK_WIN31) { arrow(ws, vh, r, GL_UP, col); return; }
+        if (t->look == LK_CDE) {            /* maximize: a large raised square */
+            sq(ws, r, r->g_h - 8, 0, 0, &b);
+            o_bevel(vh, t, &b, t->face, 0);
+            return;
+        }
+        sq(ws, r, u, 0, 0, &b);
+        xv_frame(vh, &b, col, 1);
+        hline(vh, b.g_x, b.g_x + b.g_w - 1, b.g_y + 1, col);   /* a window's title */
+        return;
+    case GL_ICONIFY:
+        if (t->look == LK_WIN31) { arrow(ws, vh, r, GL_DOWN, col); return; }
+        if (t->look == LK_CDE) {            /* minimize: a small raised square */
+            sq(ws, r, 4, 0, 0, &b);
+            o_bevel(vh, t, &b, t->face, 0);
+            return;
+        }
+        sq(ws, r, u, 0, 0, &b);
+        if (t->look == LK_WIN95)            /* an underscore */
+            xv_fill(vh, &(GRECT){ b.g_x, b.g_y + b.g_h - 2, b.g_w * 2 / 3, 2 }, col, 1, 1, MD_REPLACE);
+        else {                              /* a miniature window */
+            GRECT m = { b.g_x, b.g_y + b.g_h / 2, b.g_w / 2, b.g_h - b.g_h / 2 };
+            xv_frame(vh, &m, col, 1);
+        }
+        return;
+    case GL_DEPTH: {
+        WORD bw, bh;
+        sq(ws, r, u, 0, 0, &b);
+        bw = b.g_w * 2 / 3; bh = b.g_h * 2 / 3;
+        xv_frame(vh, &(GRECT){ b.g_x, b.g_y, bw, bh }, col, 1);
+        xv_fill(vh, &(GRECT){ b.g_x + b.g_w - bw, b.g_y + b.g_h - bh, bw, bh }, t->face, 1, 1, MD_REPLACE);
+        xv_frame(vh, &(GRECT){ b.g_x + b.g_w - bw, b.g_y + b.g_h - bh, bw, bh }, col, 1);
+        return;
+    }
+    case GL_SIZE: {
+        WORD i, x2 = r->g_x + r->g_w - 3, y2 = r->g_y + r->g_h - 3, n = r->g_h - 5;
+        if (t->look == LK_WIN95) {          /* the grip: diagonal ridges */
+            for (i = 1; i < n; i += 4) {
+                xv_line(vh, x2 - i * xaspect(ws), y2, x2, y2 - i, t->light, MD_REPLACE);
+                xv_line(vh, x2 - (i + 1) * xaspect(ws), y2, x2, y2 - i - 1, t->shadow, MD_REPLACE);
+                xv_line(vh, x2 - (i + 2) * xaspect(ws), y2, x2, y2 - i - 2, t->shadow, MD_REPLACE);
+            }
+        } else if (t->look != LK_WIN31) {   /* a corner */
+            hline(vh, r->g_x + 3, x2, y2, col);
+            vline(vh, x2, r->g_y + 3, y2, col);
+        }
+        return;
+    }
+    }
+}
+
+/* in_bar: a title-bar gadget (not the menu bar's) */
+static void o_gadget(WORD ws, WORD vh, const THEME *t, const GRECT *r, WORD glyph, int sel, int top, int in_bar)
+{
+    GRECT b = *r;
+    WORD col = t->text;
+    if (in_bar && (t->look == LK_WIN95 || t->look == LK_WMAKER)) {
+        /* a smaller button on the bar's colour */
+        xv_fill(vh, r, top ? t->act : t->inact, 1, 1, MD_REPLACE);
+        b.g_x += 1; b.g_y += 2; b.g_w -= 3; b.g_h -= 4;
+    }
+    o_bevel(vh, t, &b, in_bar && t->look == LK_CDE ? (top ? t->act : t->inact) : t->face, sel);
+    if (sel) { b.g_x++; b.g_y++; }
+    o_glyph(ws, vh, t, &b, glyph, col);
+}
+
+/* Sunset's active title: orange to magenta in bands, each blended into the next */
+static void sunset_bar(WORD vh, const THEME *t, const GRECT *n)
+{
+    static const WORD band[] = { 16 + 36 * 5 + 6 * 3, 16 + 36 * 5 + 6 * 2, 16 + 36 * 5 + 6 * 1 + 1,
+                                 16 + 36 * 5 + 6 * 1 + 2, 16 + 36 * 4 + 3, 16 + 36 * 3 + 3 };
+    WORD k, nb = (WORD)(sizeof band / sizeof band[0]);
+    if (t->act < 16) { xv_fill(vh, n, t->act, 1, 1, MD_REPLACE); return; }
+    for (k = 0; k < nb; k++) {
+        WORD x1 = n->g_x + (WORD)((long)n->g_w * k / nb), x2 = n->g_x + (WORD)((long)n->g_w * (k + 1) / nb);
+        GRECT a = { x1, n->g_y, (x2 - x1 + 1) / 2, n->g_h }, h = { a.g_x + a.g_w, n->g_y, x2 - x1 - a.g_w, n->g_h };
+        xv_fill(vh, &a, band[k], 1, 1, MD_REPLACE);
+        xv_fill(vh, &h, band[k], 1, 1, MD_REPLACE);
+        if (k + 1 < nb) xv_fill(vh, &h, band[k + 1], 2, 4, MD_TRANS);
+    }
+}
+
 static void gadget_t(WORD ws, WORD vh, const GRECT *r, WORD glyph, int sel, int top)
 {
     const THEME *t = th_get(ws);
     if (r->g_w <= 0) return;
+    if (other(t)) {
+        o_gadget(ws, vh, t, r, glyph, sel, top,
+                 glyph == GL_CLOSE || glyph == GL_FULL || glyph == GL_ICONIFY || glyph == GL_DEPTH);
+        return;
+    }
     switch (t->look) {
     case LK_AMIGA13: {
         /* white gadgets, 2-pixel blue separators, blue line art */
@@ -633,6 +807,7 @@ void draw_depth_gadget(WORD ws, WORD vh, const GRECT *r, int sel)
         wb2_glyph(ws, vh, r, GL_DEPTH, t->shadow, t->light, t->face);
         return;
     }
+    if (other(t)) { o_gadget(ws, vh, t, r, GL_DEPTH, sel, 1, 0); return; }
     gadget(ws, vh, r, GL_DEPTH, sel);
 }
 
@@ -664,6 +839,28 @@ static void slider_t(WORD ws, WORD vh, const GRECT *tr, const GRECT *k, int top)
             return;
         }
         break;
+    case LK_WIN31: case LK_WIN95:
+        /* a light grey checker; 3.1 frames it */
+        xv_fill(vh, tr, t->light, 1, 1, MD_REPLACE);
+        xv_fill(vh, tr, t->face, 2, 4, MD_TRANS);
+        if (t->look == LK_WIN31) xv_frame(vh, tr, t->outline, 1);
+        o_bevel(vh, t, k, t->face, 0);
+        return;
+    case LK_CDE: case LK_WMAKER: case LK_SUNSET: {
+        /* a sunken trough; the knob has a groove (CDE) or a dimple (NeXT) */
+        WORD vert = tr->g_h > tr->g_w, cx = k->g_x + k->g_w / 2, cy = k->g_y + k->g_h / 2;
+        xv_fill(vh, tr, t->track, 1, 1, MD_REPLACE);
+        if (t->look == LK_CDE) wb2_panel(vh, t, tr, t->track, 1);
+        o_bevel(vh, t, k, t->face, 0);
+        if (t->look == LK_CDE && (vert ? k->g_h : k->g_w) > 8) {
+            if (vert) { hline(vh, k->g_x + 2, k->g_x + k->g_w - 3, cy, t->shadow); hline(vh, k->g_x + 2, k->g_x + k->g_w - 3, cy + 1, t->light); }
+            else { vline(vh, cx, k->g_y + 2, k->g_y + k->g_h - 3, t->shadow); vline(vh, cx + 1, k->g_y + 2, k->g_y + k->g_h - 3, t->light); }
+        } else if (t->look == LK_WMAKER && k->g_w > 8 && k->g_h > 8) {
+            GRECT d = { cx - 2 * xaspect(ws), cy - 2, 4 * xaspect(ws), 4 };
+            wb2_panel(vh, t, &d, t->face, 1);
+        }
+        return;
+    }
     }
     if (t->is3d) {
         xv_fill(vh, tr, t->face, 1, 1, MD_REPLACE);
@@ -685,7 +882,7 @@ static WORD bar_text(WORD ws, WORD vh, const GRECT *r, const char *txt, int cent
     WSP *s = &G.ws[ws];
     const THEME *t = th_get(ws);
     WORD len = (WORD)kstrlen(txt), tw, tx, col, centre_in = centre;
-    if (amiga(t)) centre = 0;                          /* Amiga titles sit on the left */
+    if (amiga(t) || t->look == LK_WIN95 || t->look == LK_SUNSET) centre = 0;     /* titles on the left */
     if (len * s->cellw > r->g_w - 8) len = (r->g_w - 8) / s->cellw;
     if (len <= 0) return r->g_x;
     tw = len * s->cellw;
@@ -700,9 +897,13 @@ static WORD bar_text(WORD ws, WORD vh, const GRECT *r, const char *txt, int cent
         /* title bars change colour when active; the info line is panel text */
         col = !centre_in ? t->text : top ? t->act_text : t->inact_text; break;
     default:
-        col = (t->is3d && !top) ? t->dim : t->text;
+        col = other(t) ? (!centre_in ? t->text : top ? t->act_text : t->inact_text)
+            : (t->is3d && !top) ? t->dim : t->text;
     }
-    xv_textn(vh, tx, r->g_y + (r->g_h - s->cellh) / 2, txt, len, col, MD_TRANS, 0);
+    if (t->look == LK_SUNSET && centre_in && top)      /* a shadow keeps it readable on the gradient */
+        xv_textn(vh, tx + 1, r->g_y + (r->g_h - s->cellh) / 2 + 1, txt, len, t->outline, MD_TRANS, 0);
+    xv_textn(vh, tx, r->g_y + (r->g_h - s->cellh) / 2, txt, len, col, MD_TRANS,
+             t->look == LK_WIN95 && centre_in ? 1 : 0);    /* Windows 95: bold */
     if (centre && top && t->look == LK_MAGIC) {        /* a rule either side of the name */
         WORD y = r->g_y + r->g_h / 2 - 1, gap = s->cellw, lc = t->is3d ? t->text : P_BLACK;
         xv_fill(vh, &(GRECT){ r->g_x + 4, y, tx - gap - r->g_x - 4, 2 }, lc, 1, 1, MD_REPLACE);
@@ -727,6 +928,25 @@ static void title_bar(WORD ws, WORD vh, const GRECT *n, int top)
     case LK_MAGIC:
         if (t->is3d) tbevel(vh, t, n, t->face, 0);
         else { xv_fill(vh, n, P_WHITE, 1, 1, MD_REPLACE); xv_frame(vh, n, P_BLACK, 1); }
+        return;
+    case LK_WIN95: {                    /* inside the frame's grey */
+        GRECT b = *n;
+        xv_fill(vh, n, t->face, 1, 1, MD_REPLACE);
+        b.g_x += 2; b.g_y += 2; b.g_w -= 4; b.g_h -= 2;
+        xv_fill(vh, &b, top ? t->act : t->inact, 1, 1, MD_REPLACE);
+        return;
+    }
+    case LK_CDE:                        /* a raised panel in the frame's colour */
+        o_bevel(vh, t, n, top ? t->act : t->inact, 0);
+        return;
+    case LK_SUNSET:
+        if (top) sunset_bar(vh, t, n);
+        else xv_fill(vh, n, t->inact, 1, 1, MD_REPLACE);
+        xv_frame(vh, n, t->outline, 1);
+        return;
+    case LK_WIN31: case LK_WMAKER:
+        xv_fill(vh, n, top ? t->act : t->inact, 1, 1, MD_REPLACE);
+        xv_frame(vh, n, t->outline, 1);
         return;
     }
     if (t->is3d) tbevel(vh, t, n, t->face, 0);
@@ -774,6 +994,8 @@ static void empty_track(WORD ws, WORD vh, const GRECT *r, int top)
     if (r->g_w <= 0 || r->g_h <= 0) return;
     if (t->look == LK_AMIGA13 || t->look == LK_AMIGA20) {
         xv_fill(vh, r, top || t->look == LK_AMIGA13 ? t->act : t->inact, 1, 1, MD_REPLACE);
+    } else if (other(t)) {
+        xv_fill(vh, r, t->face, 1, 1, MD_REPLACE);
     } else if (t->is3d) {
         xv_fill(vh, r, t->face, 1, 1, MD_REPLACE);
         xv_fill(vh, r, t->shadow, 2, 4, MD_TRANS);
@@ -796,14 +1018,16 @@ static void draw_frame_once(WIN *w, WORD vh, int top)
     const THEME *t = th_get(ws);
     LONG ek = win_ekind(w);
     GRECT o = w->cur;
-    WORD edge = t->look == LK_AMIGA20 && t->is3d ? t->shadow : t->outline;
+    /* Workbench 2, Windows 95 and CDE windows are bevelled all round */
+    int bevelled = t->is3d && (t->look == LK_AMIGA20 || t->look == LK_WIN95 || t->look == LK_CDE);
+    WORD edge = bevelled && t->look != LK_WIN95 ? t->shadow : t->outline;
     geom_for(ws, win_ekind(w), &w->cur, &g);
     xv_font(vh, 0);
 
     /* outline plus the heavier right/bottom edge; Workbench 2 windows
      * are bevelled all round (white top/left, black bottom/right) */
     o.g_w--; o.g_h--;
-    if (t->look == LK_AMIGA20 && t->is3d) {
+    if (bevelled) {
         hline(vh, o.g_x, o.g_x + o.g_w - 1, o.g_y, t->light);
         vline(vh, o.g_x, o.g_y, o.g_y + o.g_h - 1, t->light);
         hline(vh, o.g_x, o.g_x + o.g_w, o.g_y + o.g_h, t->shadow);
@@ -925,10 +1149,15 @@ void draw_desktop(WORD ws, const GRECT *area)
             OBJECT *t = s->desk_tree;
             LONG spec = t[ROOT].ob_spec;
             int own = TH(ws) != TH_TOS4 && TH(ws) != TH_TOS2 && (t[ROOT].ob_type & 0xFF) == G_BOX;
-            if (own) t[ROOT].ob_spec = (spec & 0xFFFFFF00L)
+            UWORD type = t[ROOT].ob_type;
+            if (own && th->desk > 15) {         /* a true-colour pen: filled here, the box left hollow */
+                xv_fill(vh, &r, th->desk, 1, 1, MD_REPLACE);
+                t[ROOT].ob_type = (type & 0xFF00) | G_IBOX;
+            } else if (own) t[ROOT].ob_spec = (spec & 0xFFFFFF00L)
                          | (th->desk_style == 1 ? 0x70 : (th->desk_style & 7) << 4) | (th->desk & 15);
             ob_draw(t, s->desk_first, MAX_DEPTH, &r, vh);
-            if (own) t[ROOT].ob_spec = spec;
+            t[ROOT].ob_spec = spec;
+            t[ROOT].ob_type = type;
         } else if (th->desk_style == 1) {
             xv_fill(vh, &r, th->desk, 1, 1, MD_REPLACE);    /* TOS: green */
         } else {
