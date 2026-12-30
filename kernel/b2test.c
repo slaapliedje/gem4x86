@@ -141,6 +141,7 @@ bool b2_test(bool testdisk)
 
 	CHECK(Tgetdate() != 0, "Tgetdate");
 
+#ifndef B2_NO_PROGRAMS                  /* gem4pi until it has native programs (its step 3) */
 	/* x86 programs: Pexec loads and relocates a PRG and returns its Pterm code */
 	extern bool con_tee;
 	bool tee = con_tee;
@@ -172,6 +173,11 @@ bool b2_test(bool testdisk)
 	CHECK(rc == 7, "SHELL.PRG TEST.BAT = %ld", rc);
 	CHECK(Malloc(-1) == before, "memory back after the shell");
 	con_tee = tee;
+#else
+	CHECK(Pexec(0, "C:\\HELLO.TXT", "", NULL) == -66, "Pexec of a text file gives EPLFMT");
+	CHECK(Pexec(0, "C:\\NOPE.PRG", "", NULL) == EFILNF, "Pexec of a missing file gives EFILNF");
+	kputs("  no programs here yet: Pexec of them skipped\n");
+#endif
 
 	if (fails) {
 		kprintf("B2: FAIL (%d)\n", fails);

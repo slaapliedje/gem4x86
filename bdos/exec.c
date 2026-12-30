@@ -9,8 +9,11 @@
 
 #ifdef __x86_64__
 #define MAGIC 0x6064
-#else
+#elif defined(__i386__)
 #define MAGIC 0x6086
+#else
+#define MAGIC 0
+#define NO_NATIVE                       /* no native programs yet (gem4pi: its step 3): every file is refused */
 #endif
 
 PD *run, *pdtab[NUMPDS];
@@ -215,6 +218,9 @@ static long loadprg(const char *path, const char *tail, const char *env)
 		runfile = path;
 		n = get(h, sizeof h);
 	}
+#ifdef NO_NATIVE
+	n = 0;
+#endif
 	if (n != 28 || h[0] != MAGIC >> 8 || h[1] != (MAGIC & 255))
 		return undo(EPLFMT);
 	ulong tlen = be32(h + 2), dlen = be32(h + 6), blen = be32(h + 10), slen = be32(h + 14);

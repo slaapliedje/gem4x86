@@ -945,8 +945,8 @@ static LongFunc dos_tab[NDOSTAB], bios_tab[NBIOSTAB];
 /* A driver's (*dos_tab[n])(args): the call as from the program, without the
  * trap (the driver runs inside one already). */
 __attribute__((no_sanitize("address")))
-#ifdef __x86_64__
-/* gate64.S's thunks: the driver's arguments as they came, n last. */
+#ifndef __i386__
+/* gate64.S's thunks (gem4pi's on ARM): the driver's arguments as they came, n last. */
 long ufs_doscall64(long a1, long a2, long a3, long a4, long a5, long n);
 long ufs_doscall64(long a1, long a2, long a3, long a4, long a5, long n)
 {

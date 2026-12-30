@@ -304,7 +304,7 @@ NOASAN static void proc_first(void)
 	PD *pd = curproc->pd;
 	long *sp = (long *)pd->p_hitpa;
 	*--sp = (long)pd;                       /* _start(PD *bp) */
-#ifndef HOSTED
+#if !defined(HOSTED) && defined(__i386__)        /* ring 3 on the PC; elsewhere every process is supervisor, as hosted */
 	if (curproc->user) {                    /* a program: ring 3 */
 		*--sp = (long)prg_exit_user;
 		pd->p_areg[7-3] = (ulong)sp;
@@ -326,6 +326,10 @@ static long spawn(PD *pd, int own)
 {
 	struct proc *p;
 	int i;
+#if !defined(__i386__) && !defined(__x86_64__)
+	(void)pd; (void)own;
+	return EPLFMT;                          /* no processes yet on this processor (gem4pi: step 3) */
+#endif
 	for (p = &procs[1]; p < &procs[NPROC]; p++)
 		if (p->state == P_FREE)
 			break;
@@ -830,7 +834,7 @@ long proc_ret(long r)
 		}
 #else
 		long *ctx = *(long **)((char *)run + PD_CTX);
-#ifndef HOSTED
+#if !defined(HOSTED) && defined(__i386__)        /* ring 3 on the PC; elsewhere every process is supervisor, as hosted */
 		if (ctx[5] & 3) {
 			/* Ring 3: the call's context is on the trap stack and the
 			 * handler runs on the program's stack, which gets the
@@ -913,7 +917,7 @@ static long psigreturn(void)
 #else
 	long *rec = p->sigframe;
 	if (rec) {
-#ifndef HOSTED
+#if !defined(HOSTED) && defined(__i386__)        /* ring 3 on the PC; elsewhere every process is supervisor, as hosted */
 		/* From sigtramp_user (the record right above its arguments): the
 		 * interrupted call returns from here, with its own context and
 		 * value. What comes back from the program's stack may only make
@@ -1020,7 +1024,7 @@ long proc_super(long arg)
 	return 0;
 #else
 	long *ctx = *(long **)((char *)run + PD_CTX);
-#ifndef HOSTED
+#if !defined(HOSTED) && defined(__i386__)        /* ring 3 on the PC; elsewhere every process is supervisor, as hosted */
 	int ring3 = (ctx[5] & 3) != 0;
 	if (arg == 1)
 		return ring3 ? 0 : -1;

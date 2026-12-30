@@ -116,7 +116,7 @@ voidfn upd_tod(void)
  */
 long x86_newctx(char *sp, ulong entry)
 {
-#ifdef __x86_64__
+#ifndef __i386__
 	/* gemdos/proc.c starts every Pexec child itself (spawn) */
 	extern void kpanic(const char *fmt, ...) __attribute__((noreturn));
 	(void)sp; (void)entry;
