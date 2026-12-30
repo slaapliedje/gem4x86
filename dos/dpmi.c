@@ -11,6 +11,9 @@
 #include <string.h>
 #include <osbind.h>
 #include "rundos.h"
+#ifdef __arm__
+#include "cpu86.h"
+#endif
 
 #define PMSTUB  0xD000u                 /* ROM offsets: PMSTUB + 2n is the default handler of INT n */
 #define PMBACK  0xD200u                 /* a nested run in protected mode returns here */
@@ -40,13 +43,22 @@ static void load(u32 i)                 /* tell the kernel */
 	const struct seg *s = &ldt[i];
 	u32 lim = s->limit, r = s->rights;
 	if (!s->used) {
+#ifdef __arm__
+		cpu86_ldt(i, 0, 0);
+#else
 		(void)__x86_trap14((long)X_VMLDT, (long)i, 0L, 0L);
+#endif
 		return;
 	}
 	if (lim > 0xFFFFF) { lim >>= 12; r |= 0x8000; }
 	else r &= ~0x8000u;
-	(void)__x86_trap14((long)X_VMLDT, (long)i, (long)((lim & 0xFFFF) | s->base << 16),
-	                   (long)((s->base >> 16 & 0xFF) | (r & 0xFF) << 8 | (lim & 0xF0000) | (r & 0xD000) << 8 | (s->base & 0xFF000000u)));
+	u32 lo = (lim & 0xFFFF) | s->base << 16, hi = (s->base >> 16 & 0xFF) | (r & 0xFF) << 8 | (lim & 0xF0000) | (r & 0xD000) << 8 |
+	         (s->base & 0xFF000000u);
+#ifdef __arm__
+	cpu86_ldt(i, lo, hi);                   /* the processor in C keeps the table */
+#else
+	(void)__x86_trap14((long)X_VMLDT, (long)i, (long)lo, (long)hi);
+#endif
 }
 
 static u32 new_sel(u32 n)               /* n in a row; the first one, or 0 */

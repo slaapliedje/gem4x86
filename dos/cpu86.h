@@ -4,8 +4,11 @@
 #include <tos/vm86.h>
 
 /* What X_VM86 does on the PC (arch/pc/v86.c): runs the program from u's registers until something is to be done for it,
- * and returns why (VM_INSN, VM_TICK, VM_IRQ, VM_TRAP); -32 for protected mode, which it does not have yet. */
+ * and returns why (VM_INSN, VM_TICK, VM_IRQ, VM_TRAP, VM_PAGE), in real or protected mode (u->pm). */
 long cpu86_run(struct vm86 *u);
+
+/* X_VMLDT: descriptor n of the program's table, below VM_NLDT; 0, 0 empties it */
+void cpu86_ldt(unsigned int n, unsigned int lo, unsigned int hi);
 
 /* X_VMEMS: the 64 KB at v (an address in u->mem) are the four 16 KB pages at p[0..3]; 0: what was there */
 void cpu86_ems(unsigned int v, const unsigned int *p);

@@ -3,7 +3,13 @@
  * on the PC (arch/pc/v86.c), with the same struct vm86 and the same reasons for coming back. A 386 in real mode as
  * virtual 8086 mode shows it: 16-bit segments of 64 KB, 32-bit registers and operands with 66h, 32-bit addresses with
  * 67h (beyond 64 KB they fault), FS and GS, and the 486's few instructions. No x87 yet (its instructions do nothing, so
- * programs find none), no protected mode yet (-32).
+ * programs find none).
+ *
+ * Protected mode (u->pm), for dos/dpmi.c's clients, as ring 3 on the PC: the segments are the program's table's
+ * (cpu86_ldt, which X_VMLDT is there), with their bases, limits, 16 or 32 bits and expanding down. Its memory is the
+ * runner's: below 1088 KB the megabyte, as in real mode; above it the runner's own addresses, which must be RAM
+ * (_membot to phystop), or it is a page fault (VM_PAGE). An exception is VM_TRAP with u->vec and u->err, and #GP is
+ * VM_INSN, as on the PC; INT n is one of those.
  *
  * As on the PC: HLT, IN, OUT, INS, OUTS and what a program may not do come back as VM_INSN, at the instruction, for the
  * runner; CLI, STI, PUSHF, POPF and IRET work on a virtual IF; INT n and exceptions 0 to 7 go through the program's own
@@ -54,7 +60,12 @@ enum { ES, CS, SS, DS, FS, GS };
 #define VFL (IFL | 0x7000u)             /* as v86.c: IF, IOPL, NT, the program's idea of them */
 #define TFL 0x0CD5u                     /* what it sets for real: carry to overflow and DF; never TF */
 
-static u32 R[8], sel[6], sbase[6], ip, ip0, fl;
+static u32 R[8], sel[6], sbase[6], ip, ip0, sp0, fl;
+static u32 slim[6];                     /* the segments' limits */
+static u8 sx[6], sbig[6];               /* 1 expands down, 2 a null selector; its B or D bit */
+static int pm, c32, ss32;               /* protected mode; the code's and the stack's 32 bits */
+static u32 ldt[VM_NLDT][2];             /* the program's descriptors, as X_VMLDT has them */
+static u32 ram_lo, ram_hi;              /* the runner's memory, for protected mode */
 static u32 lres, lcv, lazy;             /* lazy: the arithmetic flags come from lres and lcv */
 static int ltop;                        /* 7, 15 or 31 */
 static int msz, asz, segov, rep;        /* this instruction's operand and address size, override, F2 or F3 */
@@ -102,13 +113,44 @@ static inline u8 *at(u32 lin) { return pg[lin >> 12] + (lin & 0xFFF); }
 
 static _Noreturn void leave(long why)
 {
-	if (why == VM_INSN)
-		ip = ip0;
+	if (why == VM_INSN || why == VM_TRAP || why == VM_PAGE) {
+		ip = ip0;                       /* at the instruction, as it was */
+		R[ESP] = sp0;
+	}
+	if (why == VM_INSN) {
+		U->vec = 13;
+		U->err = 0;
+	}
 	longjmp(out, (int)(LEAVE + why));
 }
 
 /* What the processor would refuse with #GP: the runner sees it as VM_INSN, as on the PC (v86.c's simple() knows it not) */
 static _Noreturn void gp(void) { leave(VM_INSN); }
+
+static _Noreturn void pm_fault(u32 vec, u32 err)        /* protected mode: for the runner's dpmi.c */
+{
+	if (vec == 13)
+		leave(VM_INSN);                 /* (err 0, as dpmi.c takes it) */
+	U->vec = vec;
+	U->err = err;
+	leave(VM_TRAP);
+}
+
+static _Noreturn void page_fault(u32 lin, int write)
+{
+	U->addr = lin;
+	U->vec = 14;
+	U->err = 4u | (write ? 2u : 0);
+	leave(VM_PAGE);
+}
+
+/* above 1088 KB, in protected mode: the runner's memory */
+static inline u8 *host(u32 lin, int n, int write)
+{
+	if (lin < ram_lo || lin > ram_hi - (u32)n || !pm)
+		page_fault(lin, write);
+	return (u8 *)(uintptr_t)lin;
+}
 
 static u32 vga_rdn(u32 lin, int n)
 {
@@ -127,8 +169,36 @@ static void vga_wrn(u32 lin, int n, u32 v)
 			vga_wr(lin + (u32)i - 0xA0000, v >> (8 * i) & 0xFF);
 }
 
+static u32 rd_high(u32 lin, int n)
+{
+	u32 v = 0;
+	if (lin >= 0x110000u && lin <= ~0u - 3) {
+		memcpy(&v, host(lin, n, 0), (size_t)n);
+		return v;
+	}
+	for (int i = 0; i < n; i++) {
+		u32 a = lin + (u32)i;
+		v |= (u32)(a < 0x110000u ? *at(a) : *host(a, 1, 0)) << (8 * i);
+	}
+	return v;
+}
+
+static void wr_high(u32 lin, int n, u32 v)
+{
+	if (lin >= 0x110000u && lin <= ~0u - 3) {
+		memcpy(host(lin, n, 1), &v, (size_t)n);
+		return;
+	}
+	for (int i = 0; i < n; i++) {
+		u32 a = lin + (u32)i;
+		*(a < 0x110000u ? at(a) : host(a, 1, 1)) = (u8)(v >> (8 * i));
+	}
+}
+
 static u32 rdlin(u32 lin, int n)
 {
+	if (lin > 0x10FFFCu)
+		return rd_high(lin, n);
 	if (!pg[lin >> 12] || !pg[(lin + (u32)n - 1) >> 12])
 		return vga_rdn(lin, n);
 	if ((lin & 0xFFF) <= 0x1000u - (u32)n) {
@@ -152,6 +222,10 @@ static u32 rdlin(u32 lin, int n)
 
 static void wrlin(u32 lin, int n, u32 v)
 {
+	if (lin > 0x10FFFCu) {
+		wr_high(lin, n, v);
+		return;
+	}
 	if (!pg[lin >> 12] || !pg[(lin + (u32)n - 1) >> 12]) {
 		vga_wrn(lin, n, v);
 		return;
@@ -171,34 +245,137 @@ static void wrlin(u32 lin, int n, u32 v)
 		*at(lin + (u32)i) = (u8)(v >> (8 * i));
 }
 
+/* beyond the segment's limit: #GP in real mode (for the runner, as v86 mode has it), #SS or #GP in protected */
+static void lim_slow(int s, u32 off, int n)
+{
+	if (sx[s] == 1) {                       /* expanding down: above the limit, up to 64 KB or 4 GB */
+		u32 top = sbig[s] ? ~0u : 0xFFFFu;
+		if (off > slim[s] && off <= top && top - off >= (u32)n - 1)
+			return;
+	}
+	if (!pm)
+		gp();
+	pm_fault(s == SS ? 12 : 13, 0);
+}
+
+static inline void lim(int s, u32 off, int n)
+{
+	if (sx[s] || off > slim[s] || slim[s] - off < (u32)n - 1)
+		lim_slow(s, off, n);
+}
+
 static inline u32 rd(int s, u32 off, int n)
 {
-	if (off > 0x10000u - (u32)n)
-		gp();
+	lim(s, off, n);
 	return rdlin(sbase[s] + off, n);
 }
 
 static inline void wr(int s, u32 off, int n, u32 v)
 {
-	if (off > 0x10000u - (u32)n)
-		gp();
+	lim(s, off, n);
 	wrlin(sbase[s] + off, n, v);
 }
 
 static inline u32 fetch8(void)
 {
-	if (ip > 0xFFFF)
-		gp();
-	return *at(sbase[CS] + ip++);
+	if (ip > slim[CS])
+		lim_slow(CS, ip, 1);
+	u32 a = sbase[CS] + ip++;
+	return a < 0x110000u ? *at(a) : *host(a, 1, 0);
 }
 static inline u32 fetch16(void) { u32 v = fetch8(); return v | fetch8() << 8; }
 static inline u32 fetch32(void) { u32 v = fetch16(); return v | fetch16() << 16; }
 static inline u32 fetchn(int n) { return n == 1 ? fetch8() : n == 2 ? fetch16() : fetch32(); }
 
-static inline void setseg(int s, u32 v)
+static void real_seg(int s, u32 v)
 {
 	sel[s] = v & 0xFFFF;
 	sbase[s] = sel[s] << 4;
+	slim[s] = 0xFFFF;
+	sx[s] = sbig[s] = 0;
+}
+
+/* A selector's descriptor, from the program's table (and 40h, the BIOS's data, as the PC's kernel has it): its high
+ * word, 0 if there is none */
+static u32 descriptor(u32 v, u32 *base, u32 *limit)
+{
+	u32 lo, hi;
+	v &= 0xFFFF;
+	if ((v & 0xFFFC) == 0x40) {
+		lo = 0x0400FFFFu;
+		hi = 0x0000F200u;
+	} else {
+		if (!(v & 4) || v >> 3 >= VM_NLDT)
+			return 0;
+		lo = ldt[v >> 3][0];
+		hi = ldt[v >> 3][1];
+		if (!hi)
+			return 0;
+	}
+	*base = lo >> 16 | (hi & 0xFF) << 16 | (hi & 0xFF000000u);
+	*limit = (lo & 0xFFFF) | (hi & 0xF0000);
+	if (hi & 0x800000)
+		*limit = *limit << 12 | 0xFFF;
+	return hi;
+}
+
+/* Protected mode: v into segment register s, as the processor checks it; false (fault 0), or the fault */
+static int pm_seg(int s, u32 v, int fault)
+{
+	u32 base = 0, limit = 0, hi, err = v & 0xFFFC;
+	v &= 0xFFFF;
+	if (!(v & ~3u)) {                       /* null: for data only, and no use */
+		if (s == CS || s == SS)
+			goto bad;
+		sel[s] = v;
+		sbase[s] = slim[s] = 0;
+		sx[s] = 2;
+		sbig[s] = 0;
+		return 1;
+	}
+	hi = descriptor(v, &base, &limit);
+	if (!hi || ((v & 0xFFFC) == 0x40 && (s == CS || s == SS)))
+		goto bad;
+	int code = hi >> 11 & 1, rw = hi >> 9 & 1;
+	if (s == CS ? !code : s == SS ? code || !rw : code && !rw)
+		goto bad;
+	if (!(hi & 0x8000)) {                   /* not there */
+		if (fault)
+			pm_fault(s == SS ? 12 : 11, err);
+		return 0;
+	}
+	sel[s] = s == CS ? v | 3 : v;
+	sbase[s] = base;
+	slim[s] = limit;
+	sx[s] = !code && (hi & 0x400) ? 1 : 0;
+	sbig[s] = hi >> 22 & 1;
+	if (s == CS)
+		c32 = sbig[s];
+	else if (s == SS)
+		ss32 = sbig[s];
+	return 1;
+bad:
+	if (fault)
+		pm_fault(13, err);
+	return 0;
+}
+
+static inline void setseg(int s, u32 v)
+{
+	if (pm)
+		(void)pm_seg(s, v, 1);
+	else
+		real_seg(s, v);
+}
+
+void cpu86_ldt(unsigned int n, unsigned int lo, unsigned int hi)
+{
+	if (n >= VM_NLDT)
+		return;
+	if (lo | hi)
+		hi = (hi & 0xFFDFFFFFu) | 0x7000;       /* ring 3, not a system segment: as v86.c's v86_ldt */
+	ldt[n][0] = lo;
+	ldt[n][1] = hi;
 }
 
 /* ---- registers -------------------------------------------------------------------------------------------------- */
@@ -459,17 +636,20 @@ static u32 shift(u32 op, u32 a, u32 cnt, int n)
 
 /* ---- the stack, interrupts -------------------------------------------------------------------------------------- */
 
+static inline u32 spm(void) { return ss32 ? ~0u : 0xFFFFu; }   /* SP or ESP */
+static inline void add_sp(u32 d) { u32 m = spm(); R[ESP] = (R[ESP] & ~m) | ((R[ESP] + d) & m); }
+
 static void push(u32 v, int n)
 {
-	u32 sp = (R[ESP] - (u32)n) & 0xFFFF;
+	u32 m = spm(), sp = (R[ESP] - (u32)n) & m;
 	wr(SS, sp, n, v);
-	R[ESP] = (R[ESP] & 0xFFFF0000u) | sp;
+	R[ESP] = (R[ESP] & ~m) | sp;
 }
 
 static u32 pop(int n)
 {
-	u32 sp = R[ESP] & 0xFFFF, v = rd(SS, sp, n);
-	R[ESP] = (R[ESP] & 0xFFFF0000u) | ((sp + (u32)n) & 0xFFFF);
+	u32 m = spm(), sp = R[ESP] & m, v = rd(SS, sp, n);
+	R[ESP] = (R[ESP] & ~m) | ((sp + (u32)n) & m);
 	return v;
 }
 
@@ -486,7 +666,10 @@ static void vector(u32 n)               /* as v86.c's vector() */
 
 static _Noreturn void exc(u32 n)        /* an exception: at the instruction, through its vector */
 {
+	if (pm)
+		pm_fault(n, 0);
 	ip = ip0;
+	R[ESP] = sp0;
 	vector(n);
 	longjmp(out, 1);
 }
@@ -801,15 +984,47 @@ static void twobyte(void)
 		return;
 	}
 	switch (op) {
-	case 0x00:                              /* SLDT ... VERW: not in real mode */
-		exc(6);
+	case 0x00: {                            /* SLDT ... VERW: not in real mode */
+		u32 b, l, h;
+		if (!pm)
+			exc(6);
+		decode();
+		switch (mreg) {
+		case 0: case 1: setrm(misreg ? n : 2, 0); return;      /* SLDT, STR: none the program would know */
+		case 4: case 5:                 /* VERR, VERW */
+			h = descriptor(getrm(2), &b, &l);
+			v = h && (mreg == 4 ? !(h & 0x800) || (h & 0x200) : !(h & 0x800) && (h & 0x200));
+			setflags(v ? flags() | ZF : flags() & ~ZF);
+			return;
+		default: gp();                  /* LLDT, LTR */
+		}
+	}
 	case 0x01:
 		decode();
 		if (mreg == 4) {                /* SMSW: protected and virtual, maths chip, as v86 mode on a 486 */
 			setrm(misreg ? n : 2, 0x0033);
 			return;
 		}
-		gp();                           /* SGDT, LGDT ...: for the runner */
+		if (pm && mreg < 2 && !misreg) {        /* SGDT, SIDT: ring 3 may; nothing to see */
+			wr(mseg, moff, 2, 0);
+			wr(mseg, moff + 2, 4, 0);
+			return;
+		}
+		gp();                           /* LGDT ...: for the runner */
+	case 0x02: case 0x03: {                 /* LAR, LSL */
+		u32 b, l, h;
+		if (!pm)
+			exc(6);
+		decode();
+		h = descriptor(getrm(2), &b, &l);
+		if (!h) {
+			setflags(flags() & ~ZF);
+			return;
+		}
+		setreg(mreg, n, op == 2 ? h & (n == 4 ? 0x00F0FF00u : 0xFF00u) : l);
+		setflags(flags() | ZF);
+		return;
+	}
 	case 0x0B: case 0xFF:
 		exc(6);
 	case 0xA0: push(sel[FS], n); return;
@@ -876,8 +1091,8 @@ static void twobyte(void)
 			exc(6);
 		v = rd(mseg, moff, n);
 		r = rd(mseg, moff + (u32)n, 2);
-		setreg(mreg, n, v);
 		setseg(op == 0xB2 ? SS : op == 0xB4 ? FS : GS, r);
+		setreg(mreg, n, v);
 		return;
 	}
 	case 0xB6: case 0xB7: case 0xBE: case 0xBF: {
@@ -994,7 +1209,8 @@ static void exec1(void)
 {
 	u32 op, v, r;
 	ip0 = ip;
-	msz = asz = 2;
+	sp0 = R[ESP];
+	msz = asz = c32 ? 4 : 2;
 	segov = -1;
 	rep = 0;
 	for (;;) {
@@ -1006,8 +1222,8 @@ static void exec1(void)
 		case 0x3E: segov = DS; continue;
 		case 0x64: segov = FS; continue;
 		case 0x65: segov = GS; continue;
-		case 0x66: msz = 4; continue;
-		case 0x67: asz = 4; continue;
+		case 0x66: msz = c32 ? 2 : 4; continue;
+		case 0x67: asz = c32 ? 2 : 4; continue;
 		case 0xF0: continue;
 		case 0xF2: case 0xF3: rep = (int)op; continue;
 		default: break;
@@ -1128,7 +1344,17 @@ static void exec1(void)
 		return;
 	}
 	case 0x63:                              /* ARPL: not in real mode */
-		exc(6);
+		if (!pm)
+			exc(6);
+		decode();
+		v = getrm(2);
+		r = getreg(mreg, 2);
+		if ((v & 3) < (r & 3)) {
+			setrm(2, (v & ~3u) | (r & 3));
+			setflags(flags() | ZF);
+		} else
+			setflags(flags() & ~ZF);
+		return;
 	case 0x68: push(fetchn(n), n); return;
 	case 0x6A: push((u32)(s32)(s8)fetch8(), n); return;
 	case 0x69: case 0x6B:
@@ -1211,10 +1437,10 @@ static void exec1(void)
 		ip = n == 2 ? v & 0xFFFF : v;
 		return;
 	case 0x9B: return;                      /* WAIT */
-	case 0x9C:                              /* PUSHF: IOPL 3 whatever it made it, as v86.c */
+	case 0x9C:                              /* PUSHF: IOPL 3 whatever it made it, as v86.c; 0 in protected mode */
 		if (n == 4)
 			push(0, 2);
-		push((flags() & 0xFFFF) | 0x3002, 2);
+		push(pm ? (flags() & 0x0FFF) | 2 : (flags() & 0xFFFF) | 0x3002, 2);
 		return;
 	case 0x9D:
 		v = pop(2);
@@ -1256,7 +1482,7 @@ static void exec1(void)
 	case 0xC2: case 0xC3:
 		v = op == 0xC2 ? fetch16() : 0;
 		ip = pop(n);
-		R[ESP] = (R[ESP] & 0xFFFF0000u) | ((R[ESP] + v) & 0xFFFF);
+		add_sp(v);
 		return;
 	case 0xC4: case 0xC5:
 		decode();
@@ -1264,40 +1490,42 @@ static void exec1(void)
 			exc(6);
 		v = rd(mseg, moff, n);
 		r = rd(mseg, (moff + (u32)n) & (asz == 2 ? 0xFFFF : ~0u), 2);
-		setreg(mreg, n, v);
 		setseg(op == 0xC4 ? ES : DS, r);
+		setreg(mreg, n, v);
 		return;
 	case 0xC6: decode(); setrm(1, fetch8()); return;
 	case 0xC7: decode(); setrm(n, fetchn(n)); return;
 	case 0xC8: {                            /* ENTER */
-		u32 size = fetch16(), level = fetch8() & 31;
+		u32 size = fetch16(), level = fetch8() & 31, m = spm();
 		push(R[EBP], n);
-		u32 frame = R[ESP] & 0xFFFF;
+		u32 frame = R[ESP] & m;
 		if (level) {
 			for (u32 i = 1; i < level; i++) {
-				u32 bp = (R[EBP] - (u32)n) & 0xFFFF;
-				setreg(EBP, 2, bp);
+				u32 bp = (R[EBP] - (u32)n) & m;
+				R[EBP] = (R[EBP] & ~m) | bp;
 				push(rd(SS, bp, n), n);
 			}
 			push(frame, n);
 		}
 		setreg(EBP, n, frame);
-		R[ESP] = (R[ESP] & 0xFFFF0000u) | ((R[ESP] - size) & 0xFFFF);
+		add_sp(0u - size);
 		return;
 	}
-	case 0xC9:
-		R[ESP] = (R[ESP] & 0xFFFF0000u) | (R[EBP] & 0xFFFF);
+	case 0xC9: {
+		u32 m = spm();
+		R[ESP] = (R[ESP] & ~m) | (R[EBP] & m);
 		setreg(EBP, n, pop(n));
 		return;
+	}
 	case 0xCA: case 0xCB:
 		v = op == 0xCA ? fetch16() : 0;
 		ip = pop(n);
 		setseg(CS, pop(n));
-		R[ESP] = (R[ESP] & 0xFFFF0000u) | ((R[ESP] + v) & 0xFFFF);
+		add_sp(v);
 		return;
-	case 0xCC: vector(3); return;
-	case 0xCD: v = fetch8(); vector(v); return;
-	case 0xCE: if (gOF()) vector(4); return;
+	case 0xCC: if (pm) gp(); vector(3); return;          /* protected mode: the runner's (dpmi.c) */
+	case 0xCD: if (pm) gp(); v = fetch8(); vector(v); return;
+	case 0xCE: if (gOF()) { if (pm) gp(); vector(4); } return;
 	case 0xCF:                              /* IRET */
 		v = pop(n);
 		r = pop(n);
@@ -1372,7 +1600,7 @@ static void exec1(void)
 		ip = n == 2 ? v & 0xFFFF : v;
 		return;
 	case 0xEB: jump_near((s8)fetch8()); return;
-	case 0xF1: vector(1); return;
+	case 0xF1: if (!pm) vector(1); return;
 	case 0xF4: leave(VM_INSN);              /* HLT */
 	case 0xF5: setflags(flags() ^ CF); return;
 	case 0xF6: decode(); group3(1); return;
@@ -1424,18 +1652,37 @@ static void exec1(void)
 
 /* ---- the loop --------------------------------------------------------------------------------------------------- */
 
-static void load(struct vm86 *u)
+/* false: protected mode, and its CS or SS is no good (VM_TRAP, #GP, as v86.c's run_pm) */
+static int load(struct vm86 *u)
 {
 	R[EAX] = u->eax; R[EBX] = u->ebx; R[ECX] = u->ecx; R[EDX] = u->edx;
 	R[ESI] = u->esi; R[EDI] = u->edi; R[EBP] = u->ebp; R[ESP] = u->esp;
-	ip = u->eip & 0xFFFF;
-	setseg(CS, u->cs); setseg(SS, u->ss); setseg(DS, u->ds); setseg(ES, u->es); setseg(FS, u->fs); setseg(GS, u->gs);
+	pm = u->pm != 0;
+	if (pm) {
+		ip = u->eip;
+		if (!pm_seg(CS, u->cs, 0) || !pm_seg(SS, u->ss, 0) || ip > slim[CS]) {
+			u->vec = 13;
+			u->err = !pm_seg(CS, u->cs, 0) ? u->cs & 0xFFFC : !pm_seg(SS, u->ss, 0) ? u->ss & 0xFFFC : 0;
+			return 0;
+		}
+		const unsigned int *d[4] = { &u->ds, &u->es, &u->fs, &u->gs };
+		const int which[4] = { DS, ES, FS, GS };
+		for (int i = 0; i < 4; i++)
+			if (!pm_seg(which[i], *d[i], 0))
+				(void)pm_seg(which[i], 0, 0);   /* one the processor would refuse: none, as the PC's kernel does */
+	} else {
+		ip = u->eip & 0xFFFF;
+		c32 = ss32 = 0;
+		real_seg(CS, u->cs); real_seg(SS, u->ss); real_seg(DS, u->ds); real_seg(ES, u->es); real_seg(FS, u->fs);
+		real_seg(GS, u->gs);
+	}
 	fl = u->eflags & (TFL | VFL);
 	lazy = 0;
 	if (pg_mem != u->mem || planar != vga_planar) {
 		pg_mem = u->mem;
 		pages();
 	}
+	return 1;
 }
 
 static void store(struct vm86 *u)
@@ -1471,14 +1718,28 @@ static void timing(void)
 	}
 }
 
+#ifndef CPU86_TEST
+static long bounds(void)                /* in supervisor mode: the system's variables */
+{
+	ram_hi = *(volatile u32 *)0x42E;        /* phystop */
+	ram_lo = *(volatile u32 *)0x432;        /* _membot */
+	return 0;
+}
+#endif
+
 long cpu86_run(struct vm86 *u)
 {
-	if (u->pm)
-		return -32;
 	soft_vga = 1;                           /* A0000 can go to vga.c here */
 	vga_clock = now_us;
 	U = u;
-	load(u);
+#ifndef CPU86_TEST
+	if (!ram_hi)
+		(void)Supexec(bounds);
+#endif
+	if (ram_lo < 0x110000u)
+		ram_lo = 0x110000u;
+	if (!load(u))
+		return VM_TRAP;
 	/* its share of a tick; the first ticks go as fast as they can, to know how fast that is */
 	budget = measured > 2 ? u->speed * 5 : 0;
 	if (budget)
