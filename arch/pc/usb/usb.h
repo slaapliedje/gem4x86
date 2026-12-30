@@ -81,6 +81,7 @@ void trackpad_mouse(struct usbin *x, int len);
 int usb_request(struct usbdev *d, UBYTE type, UBYTE req, UWORD value, UWORD index, void *data, int len);
 void usb_storage(struct usbdev *d, int intf, const UBYTE *ep_in, const UBYTE *ep_out);
 void usb_disks(void);                   /* storage.c: registers what was found */
+void usb_platform(void);                /* gem4pi: its controllers, with usb_add (usb.c's usb_init) */
 
 struct usbhc *uhci_probe(const struct pcidev *d);
 struct usbhc *ohci_probe(const struct pcidev *d);

@@ -31,7 +31,11 @@ void usb_wait(int ms)
 {
 	ULONG t0 = sv.hz_200, n = (ULONG)(ms + 4) / 5 + 1;
 	while (sv.hz_200 - t0 < n)
+#if defined(__i386__) || defined(__x86_64__)
 		__asm__ volatile("pause");
+#else
+		__asm__ volatile("yield");
+#endif
 }
 
 void usb_add(struct usbhc *hc)
@@ -329,6 +333,23 @@ static void attach(struct usbhc *hc, struct usbdev *parent, int port, int speed)
 	setup(d);
 }
 
+#ifdef __arm__
+/* gem4pi: no PCI; usb_platform adds the Pi's controllers (usb_add), then their ports are looked at. */
+void usb_init(void)
+{
+	if (cmdline_has("nousb") || !(scratch = dma_alloc(4096)))
+		return;
+	usb_platform();
+	if (nhc)
+		usb_wait(600);                          /* the ports have power; some devices take their time */
+	for (int i = 0; i < nhc; i++)
+		for (int port = 1; port <= hcs[i]->ports; port++) {
+			int speed = hcs[i]->port_reset(hcs[i], port);
+			if (speed >= 0)
+				attach(hcs[i], NULL, port, speed);
+		}
+}
+#else
 void usb_init(void)
 {
 	static const struct { ULONG class; struct usbhc *(*probe)(const struct pcidev *); } kinds[4] = {
@@ -365,3 +386,4 @@ void usb_init(void)
 			}
 	}
 }
+#endif
