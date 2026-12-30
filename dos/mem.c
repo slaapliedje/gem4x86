@@ -7,6 +7,9 @@
 #include <string.h>
 #include <osbind.h>
 #include "rundos.h"
+#ifdef __arm__
+#include "cpu86.h"
+#endif
 
 #define KEEP (2 * 1024 * 1024L)         /* left for TOS */
 
@@ -132,7 +135,11 @@ static void frame(void)                 /* the processor's page table does it: n
 {
 	unsigned long at[4];
 	for (int p = 0; p < 4; p++) at[p] = (unsigned long)epage(map[p]);
+#ifdef __arm__
+	cpu86_ems((unsigned int)(mem + FRAME * 16), (const unsigned int *)at);
+#else
 	(void)__x86_trap14((long)X_VMEMS, (long)(mem + FRAME * 16), (long)at);
+#endif
 }
 
 static void put(int p, u32 m)

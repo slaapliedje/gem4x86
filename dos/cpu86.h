@@ -1,0 +1,15 @@
+/* dos/cpu86.h: an x86 processor in C, for the DOS runner where there is no virtual 8086 mode (gem4pi's ARM). */
+#ifndef CPU86_H
+#define CPU86_H
+#include <tos/vm86.h>
+
+/* What X_VM86 does on the PC (arch/pc/v86.c): runs the program from u's registers until something is to be done for it,
+ * and returns why (VM_INSN, VM_TICK, VM_IRQ, VM_TRAP); -32 for protected mode, which it does not have yet. */
+long cpu86_run(struct vm86 *u);
+
+/* X_VMEMS: the 64 KB at v (an address in u->mem) are the four 16 KB pages at p[0..3]; 0: what was there */
+void cpu86_ems(unsigned int v, const unsigned int *p);
+
+/* what it needs from its runner: the 200 Hz timer */
+unsigned int hz200(void);
+#endif

@@ -20,6 +20,9 @@
 #include <mint/basepage.h>
 #include <mint/ssystem.h>
 #include "rundos.h"
+#ifdef __arm__
+#include "cpu86.h"                      /* no virtual 8086 mode there: a processor in C */
+#endif
 
 long _stksize = 64 * 1024L;
 
@@ -258,7 +261,11 @@ void step(void)
 	speed_now();
 	snd_before();
 	pit_before();
+#ifdef __arm__
+	long why = cpu86_run(&cpu);
+#else
 	long why = __x86_trap14((long)X_VM86, (long)&cpu);
+#endif
 	flip_after();
 	if (cpu.opln)
 		snd_after();
