@@ -45,6 +45,8 @@ printf '[autoexec]\nmount c ..\\GAME\nimgmount d "..\\GAME.GOG" -t iso -fs iso\n
 printf '@echo off\r\ncls\r\nnothere\r\nloadfix -32 wc.exe a922 k\r\n' > $D/s/b/GAME/RUN.BAT
 cc -w -fsanitize=address,undefined -o $D/start tests/games/start.c apps/games/start.c apps/games/json.c && cc -w -O1 -fsanitize=address,undefined -o $D/json tests/games/json.c apps/games/json.c && $D/json &&
 	[ "$($D/start $D/s/a/)" = "1|$D/s/a/AK.EXE|-v 2||fixed 4000" ] && [ "$($D/start $D/s/b/)" = "1|$D/s/b/GAME/SUB/wc.exe|a922 k|$D/s/b/GAME.GOG|" ]; say $? "how a game is started, and how fast"
+echo "1207662643 5 ok" > $D/s/a/GOG.VER; echo "77 5 ok" > $D/s/b/GOG.VER
+$D/start k $D/s/a/ && grep -q "^hat-left f2" $D/s/a/GEM4X86.CFG && ! $D/start k $D/s/a/ && ! $D/start k $D/s/b/ && [ ! -e $D/s/b/GEM4X86.CFG ]; say $? "a known game gets its joystick keys, once"
 # signing in: the QR code is read from the picture, and a phone's part played with the page it leads to
 if command -v zbarimg > /dev/null; then
 	cc -Wall -O2 -o $D/qr tests/games/qr.c apps/games/qr.c && python3 tests/games/qr.py $D/qr; say $? "QR codes of every length"

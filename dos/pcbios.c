@@ -652,6 +652,15 @@ static void pit_latch(void)
 	cpu.pitlatch = squarewave ? divisor - v * 2 % divisor : divisor - v;
 }
 
+/* Ctrl-Alt-Del, whoever has the keyboard interrupt: out of here */
+static int held;                        /* 1 Ctrl, 2 Alt */
+int bios_ends(int k)
+{
+	int key = k & 0x7F, bit = key == 0x1D ? 1 : key == 0x38 ? 2 : 0;
+	held = k & 0x80 ? held & ~bit : held | bit;
+	return k == 0x53 && held == 3;
+}
+
 void bios_tick(void)
 {
 	u32 now = hz200(), dt = now - last;
@@ -680,14 +689,12 @@ void bios_tick(void)
 			irq_raise(1);
 		}
 	} else if (!kbd_full && !(in_service & 2) && !(mask & 2)) {
-		static int held;
 		long k = pad_next(held == 1);
 		if (k >= 0) {
-			/* Ctrl-Alt-Del, whoever has the keyboard interrupt: out of here */
-			int key = (int)k & 0x7F, bit = key == 0x1D ? 1 : key == 0x38 ? 2 : 0;
-			held = k & 0x80 ? held & ~bit : held | bit;
-			if (k == 0x53 && held == 3)
+			if (bios_ends((int)k)) {
+				shell_quiet = 1;        /* no "Press a key": it would take a second Ctrl-Alt-Del apart, and TOS start again */
 				quit(255);
+			}
 			if ((k == 0x57 || k == 0x58) && held == 1) {    /* Ctrl-F11, Ctrl-F12: slower, faster */
 				speed_key(k == 0x58);
 				return;

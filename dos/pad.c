@@ -3,7 +3,7 @@
  *   hat-up up              the key that the joystick's hat or button types; "none" for no key
  * A PC's game port has two sticks' worth of wires: four buttons, no hat. So a digital stick's hat and its buttons from 5 on
  * type keys, and buttons 3 and 4 can as well. To choose one in the game: hold it, press Ctrl-F10, let go of both, then
- * press the key (Ctrl-F10 once more: none). The file is written when the game ends, and only if something was changed. */
+ * press the key (Ctrl-F10 once more: none). A beep says that it waits for the key, a higher one that it has it. The file is written when the game ends, and only if something was changed. */
 #include <stdio.h>
 #include <string.h>
 #include <osbind.h>
@@ -19,6 +19,7 @@ static const char *const pad[NPAD] = { "hat-up", "hat-right", "hat-down", "hat-l
 static u16 keys[NPAD] = { 0xE048, 0xE04D, 0xE050, 0xE04B, 0, 0, 0x39, 0x1C, 0x0F, 0x01, 0x19 };
 static u16 sent[NPAD];                  /* what it typed when it was pressed */
 static u32 down;                        /* those that are held */
+static u32 since[NPAD];                 /* and since when */
 static char path[200];
 static int polls, changed;
 static u8 out[64];                      /* bytes for the program's keyboard */
@@ -136,7 +137,7 @@ static void look(u32 t)
 	v = held_now();
 	for (int i = 0; i < NPAD; i++) {
 		if (!((v ^ down) >> i & 1)) continue;
-		if (v >> i & 1) { type(sent[i] = keys[i], 0); last = i; again = t + 100; }
+		if (v >> i & 1) { type(sent[i] = keys[i], 0); since[i] = t; last = i; again = t + 100; }
 		else { type(sent[i], 1); if (last == i) last = -1; }
 	}
 	down = v;
@@ -146,7 +147,7 @@ static void look(u32 t)
 /* The next byte for the program's keyboard, of the real one's or ours; -1: none */
 int pad_next(int ctrl)
 {
-	static int learn = -1, freed, grey, gone;       /* gone: the key just chosen, until it is let go */
+	static int learn = -1, freed, asked, grey, gone;       /* gone: the key just chosen, until it is let go */
 	static u8 before;
 	u32 t = hz200();
 	long k;
@@ -156,8 +157,10 @@ int pad_next(int ctrl)
 	if (k < 0) return -1;
 	if (k == 0x44 && ctrl) {
 		if (learn < 0 && polls)
-			for (int i = NPAD - 1; i >= 0; i--) if (down >> i & 1) { learn = i; freed = 0; break; }
-		if (learn >= 0 && freed) { keys[learn] = 0; changed = 1; learn = -1; }
+			for (int i = 0; i < NPAD; i++)  /* the one held longest: a hat easily slips to a corner */
+				if ((down >> i & 1) && (learn < 0 || (long)(since[i] - since[learn]) < 0)) { learn = i; freed = 0; }
+		if (learn >= 0 && !freed && !asked) { asked = 1; snd_beep(600); }
+		if (learn >= 0 && freed) { keys[learn] = 0; changed = 1; learn = -1; asked = 0; snd_beep(1200); }
 		return -1;
 	}
 	if (learn >= 0 || gone) {
@@ -178,6 +181,8 @@ int pad_next(int ctrl)
 			snprintf(b, sizeof b, "DOS program: %s types %s", pad[learn], n);
 			(void)__x86_trap14(0x5612L, (long)b);
 			learn = -1;
+			asked = 0;
+			snd_beep(1200);
 			return -1;
 		}
 		if (had) { put(0xE0); put((u8)k); return -1; }

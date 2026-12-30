@@ -236,3 +236,36 @@ int start_net(struct start *s, int host)        /* GOG has them beside ..._singl
 	strcpy(s->conf, f);
 	return 1;
 }
+
+/* Joystick keys for games whose keys we know (dos/pad.c reads them): what a stick's hat and its buttons from 5 on type. They say
+ * hat and button, not which stick: the driver makes every stick into that. Written only if the game has no file yet; what
+ * the player chooses in the game is kept. The keys are from the games' own reference cards. */
+static const struct { long id; const char *keys; } known[] = {
+	/* Wing Commander I and II: the hat looks around; target, missile, afterburner, leave, autopilot */
+	{ 1207662643, "hat-up f1\r\nhat-left f2\r\nhat-right f3\r\nhat-down f4\r\nbutton-5 t\r\nbutton-6 enter\r\nbutton-7 tab\r\nbutton-8 esc\r\nbutton-9 a\r\n" },
+	{ 1207662653, "hat-up f1\r\nhat-left f2\r\nhat-right f3\r\nhat-down f4\r\nbutton-5 t\r\nbutton-6 enter\r\nbutton-7 tab\r\nbutton-8 esc\r\nbutton-9 a\r\n" },
+};
+
+int start_keys(const char *dir, const struct start *s)
+{
+	const char *from = s->conf[0] ? s->conf : s->prog, *a = strrchr(from, '\\'), *b = strrchr(from, '/');
+	char f[330];
+	long id = 0;
+	FILE *h;
+	if (b > a) a = b;
+	snprintf(f, sizeof f, "%sGOG.VER", dir);
+	if (!a || !(h = fopen(f, "r"))) return 0;
+	if (fscanf(h, "%ld", &id) != 1) id = 0;
+	fclose(h);
+	for (unsigned i = 0; i < sizeof known / sizeof *known; i++) {
+		if (known[i].id != id) continue;
+		snprintf(f, sizeof f, "%.*sGEM4X86.CFG", (int)(a + 1 - from), from);
+		if ((h = fopen(f, "r")) != NULL) { fclose(h); return 0; }
+		if (!(h = fopen(f, "wb"))) return 0;
+		fputs("; gem4x86: the keys that the joystick's hat and buttons type\r\n", h);
+		fputs(known[i].keys, h);
+		fclose(h);
+		return 1;
+	}
+	return 0;
+}

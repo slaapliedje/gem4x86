@@ -138,6 +138,8 @@ void snd_after(void);
 int snd_in(u32 p, u32 *v);
 int snd_out(u32 p, u32 v);
 void snd_speaker(int port61, u32 divisor);
+void snd_beep(int hz);
+extern int bios_hurry;
 void opl_init(u32 rate);
 void opl_write(u32 r, u32 x);
 void opl_sample(int *left, int *right);
@@ -162,6 +164,7 @@ void pad_init(const char *prog, int stick);
 int pad_next(int ctrl);
 void pad_close(void);
 int bios_stick(void);
+int bios_ends(int k);                   /* a byte from the keyboard: was that Ctrl-Alt-Del? */
 
 /* ipx.c: the network of DOS games */
 int ipx_there(void);

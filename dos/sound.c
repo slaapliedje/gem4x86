@@ -393,8 +393,15 @@ void snd_speaker(int port61, u32 divisor)
 	spk_level = (port61 & 3) == 2;
 }
 
+static int beep_left, beep_hz;
+void snd_beep(int hz) { beep_hz = hz; beep_left = (int)rate / 8; }     /* ours, to the player: an eighth of a second */
+
 static int spk_sample(void)
 {
+	if (beep_left > 0) {
+		beep_left--;
+		return (u32)beep_left * (u32)beep_hz * 2 / rate & 1 ? 4000 : -4000;
+	}
 	if (!spk_on || spk_div < 60)            /* beyond hearing: some use that for off */
 		return spk_level ? 2500 : 0;
 	spk_phase += (1193182u << 8) / rate;

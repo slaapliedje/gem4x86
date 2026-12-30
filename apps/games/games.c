@@ -889,6 +889,7 @@ static void play(const char *dir)
 		return;
 	}
 	if (!network(&s, how)) return;
+	start_keys(dir, &s);
 	if (s.conf[0]) { strcpy(s.prog, s.conf); snprintf(s.args, sizeof s.args, "%s%s%s%s%s", s.work, s.speed[0] || how[0] ? "|" : "", s.speed, how[0] ? "|" : "", how); }       /* (it mounts the disc as well) */
 	else if (s.disc[0]) {
 		long r = __x86_trap14(X_CDIMAGE, 1L, s.disc);

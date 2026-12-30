@@ -72,7 +72,7 @@ void screen_wait(void)
 		;
 	for (t0 = hz200(); hz200() - t0 < 600 * 200u;) {
 		long k = __x86_trap14((long)X_VMINPUT, 2L, 0L);
-		if (k > 0 && k < 0x80)
+		if (k > 0 && k < 0x80 && k != 0x1D && k != 0x38 && k != 0x2A && k != 0x36)     /* (not Ctrl, Alt or Shift alone) */
 			break;
 		screen_draw();
 		nap();
@@ -140,6 +140,15 @@ void screen_close(void)
 	if (hw) {
 		if (text)
 			memcpy(mem + 0xB8000, (void *)0xB8000, 0x8000);
+		else {
+			/* ended in the middle of its picture (Ctrl-Alt-Del): text mode first, as a program does that ends by
+			 * itself. A Voodoo 3 that is taken from a game's own mode shows garbage. */
+			in_bios = 0;
+			bios_hurry = 1;
+			cpu.pm = cpu.step = 0;
+			cpu.speed = 0;
+			call_bios(3, 0, 0, 0);
+		}
 		hw = 0;
 		cpu.vga = 0;
 		(void)__x86_trap14((long)X_VMVGA, 2L, 0L);

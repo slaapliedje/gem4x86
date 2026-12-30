@@ -80,6 +80,10 @@ static int key(u32 ticks)               /* its sign, 0 for others; -1: the time 
 	u32 t0 = hz200();
 	for (;;) {
 		long k = __x86_trap14((long)X_VMINPUT, 2L, 0L);
+		if (k >= 0 && bios_ends((int)k)) {
+			shell_quiet = 1;
+			quit(255);
+		}
 		if (k > 0 && k < 0x80) return k < (long)sizeof row ? row[k] : 0;
 		if (ticks && hz200() - t0 > ticks) return -1;
 		screen_draw();
