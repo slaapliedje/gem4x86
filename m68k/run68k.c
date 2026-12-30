@@ -155,11 +155,20 @@ static u32 be(const void *p)
 }
 
 /* A block with a basepage at its start, as Pexec makes it: the largest free
- * one, or size bytes. */
+ * one, or size bytes. On a Pi (ARM) that block is most of a gigabyte: 14 MB
+ * at most there, what a TT has below 16 MB, and the rest stays for the
+ * programs started next (XGEM's autorun starts the next before this one has
+ * shrunk). On the PC a program keeps what it gets. */
+#define TPA_MOST 0xE00000L
 static u32 basepage(const char *tail, const char *env, long size, long *err)
 {
-	if (!size)
+	if (!size) {
 		size = g_malloc(-1L);
+#ifdef __arm__
+		if (!ar_lo && size > TPA_MOST)
+			size = TPA_MOST;
+#endif
+	}
 	char *b = size > 0x900 ? (char *)g_malloc(size) : NULL;
 	if (!b) {
 		*err = -39;
@@ -634,9 +643,15 @@ static void sys_init(void)
  * there is the system's. */
 static int ring0(void)
 {
+#ifdef __arm__
+	unsigned cpsr;
+	__asm__("mrs %0, cpsr" : "=r"(cpsr));
+	return (cpsr & 0x1F) != 0x10;                   /* not user mode */
+#else
 	unsigned cs;
 	__asm__("mov %%cs, %0" : "=r"(cs));
 	return (cs & 3) == 0;
+#endif
 }
 
 int main(void)

@@ -6,6 +6,131 @@
 #include <string.h>
 #include "m68kcpu.h"
 
+#if !defined(__i386__) && !defined(__x86_64__)
+/* No x87 (gem4pi's ARM): what is exact (FINT, FGETEXP, FGETMAN, FMOD, FSCALE) in 80 bits with softfloat_c.c, the
+ * rest in double precision with OpenLibm's functions (third_party/openlibm), as good as FPU68K's 14 digits ask. */
+#include <math.h>
+floatx80 floatx80_mod(floatx80 a, floatx80 b);
+
+static double get(const floatx80 *f)
+{
+	int8_t m = float_rounding_mode;
+	float_rounding_mode = float_round_nearest_even;
+	union { float64 i; double d; } u = { floatx80_to_float64(*f) };
+	float_rounding_mode = m;
+	return u.d;
+}
+static floatx80 put(double d)
+{
+	union { double d; float64 i; } u = { d };
+	return float64_to_floatx80(u.i);
+}
+/* exp(x) - 1 and log(1 + x) near 0, after Kahan */
+static double em1(double x)
+{
+	double u = exp(x);
+	if (u == 1.0)
+		return x;
+	if (u - 1.0 == -1.0)
+		return -1.0;
+	if (x - x != 0)
+		return u - 1.0;
+	return (u - 1.0) * x / log(u);
+}
+static double lp1(double x)
+{
+	double u = 1.0 + x;
+	if (u == 1.0)
+		return x;
+	if (x - x != 0 || x != x)
+		return log(u);
+	return log(u) * x / (u - 1.0);
+}
+
+int m68k_fpu_extra(unsigned op, floatx80 *dst, const floatx80 *src, unsigned fpcr);
+int m68k_fpu_extra(unsigned op, floatx80 *dst, const floatx80 *src, unsigned fpcr)
+{
+	static const int8_t modes[4] = { float_round_nearest_even, float_round_to_zero, float_round_down, float_round_up };
+	int8_t m = float_rounding_mode;
+	double x, r;
+	switch (op) {
+	case 0x01:                                                      /* FINT */
+	case 0x03:                                                      /* FINTRZ */
+		float_rounding_mode = op == 3 ? float_round_to_zero : modes[(fpcr >> 4) & 3];
+		*dst = floatx80_round_to_int(*src);
+		float_rounding_mode = m;
+		return 1;
+	case 0x1E:                                                      /* FGETEXP */
+	case 0x1F: {                                                    /* FGETMAN */
+		int e = src->high & 0x7FFF;
+		bits64 man = src->low;
+		if (e == 0x7FFF || !man) {
+			*dst = e == 0x7FFF && op == 0x1E && !(man << 1) ? floatx80_sub(*src, *src) : *src;
+			return 1;
+		}
+		if (!e)
+			e = 1;
+		while (!(man >> 63))
+			man <<= 1, e--;
+		if (op == 0x1E)
+			*dst = int32_to_floatx80(e - 16383);
+		else {
+			dst->high = (bits16)((src->high & 0x8000) | 16383);
+			dst->low = man;
+		}
+		return 1;
+	}
+	case 0x21:                                                      /* FMOD */
+		*dst = floatx80_mod(*dst, *src);
+		return 1;
+	case 0x26: {                                                    /* FSCALE */
+		int32_t n = floatx80_to_int32_round_to_zero(*src);
+		floatx80 t = *dst;
+		if (n > 40000) n = 40000;
+		if (n < -40000) n = -40000;
+		while (n) {
+			int k = n > 16000 ? 16000 : n < -16000 ? -16000 : n;
+			floatx80 p = { (bits16)(16383 + k), 1ull << 63 };
+			t = floatx80_mul(t, p);
+			n -= k;
+		}
+		*dst = t;
+		return 1;
+	}
+	}
+	x = get(src);
+	switch (op) {
+	case 0x02: r = x - x != 0 ? x : x > 22 || x < -22 ? (x > 0 ? 0.5 : -0.5) * exp(x > 0 ? x : -x)
+		: (em1(x) + em1(x) / (em1(x) + 1)) / 2; break;          /* FSINH */
+	case 0x06: r = lp1(x); break;                                   /* FLOGNP1 */
+	case 0x08: r = em1(x); break;                                   /* FETOXM1 */
+	case 0x09:                                                      /* FTANH */
+		if (x > 22) r = 1;
+		else if (x < -22) r = -1;
+		else { r = em1(2 * x); r = r / (r + 2); }
+		break;
+	case 0x0A: r = atan(x); break;                                  /* FATAN */
+	case 0x0C: r = asin(x); break;                                  /* FASIN */
+	case 0x1C: r = acos(x); break;                                  /* FACOS */
+	case 0x0D: r = lp1(2 * x / (1 - x)) / 2; break;                 /* FATANH */
+	case 0x0E: r = sin(x); break;                                   /* FSIN */
+	case 0x1D: r = cos(x); break;                                   /* FCOS */
+	case 0x0F: r = tan(x); break;                                   /* FTAN */
+	case 0x10: r = exp(x); break;                                   /* FETOX */
+	case 0x11: r = pow(2, x); break;                                /* FTWOTOX */
+	case 0x12: r = pow(10, x); break;                               /* FTENTOX */
+	case 0x14: r = log(x); break;                                   /* FLOGN */
+	case 0x15: r = log10(x); break;                                 /* FLOG10 */
+	case 0x16: r = log(x) / 0.69314718055994530942; break;          /* FLOG2 */
+	case 0x19: r = exp(x < 0 ? -x : x) / 2; r += 0.25 / r; break;  /* FCOSH */
+	default:
+		return 0;
+	}
+	*dst = put(r);
+	return 1;
+}
+#else
+
 typedef long double ld;
 
 static ld get(const floatx80 *f)
@@ -147,3 +272,4 @@ int m68k_fpu_extra(unsigned op, floatx80 *dst, const floatx80 *src, unsigned fpc
 	put(dst, r);
 	return 1;
 }
+#endif
