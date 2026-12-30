@@ -14,7 +14,7 @@ its own programs, many Atari ST and DOS programs, and the first Windows programs
 
 ![Speedball for the Atari ST on the same PC](docs/pictures/k6-speedball.png)
 
-*New in 0.3: many Atari ST games. Speedball on the same PC, at the ST's full speed. (Its name belongs to its owner, who has nothing
+*Speedball for the Atari ST on the same PC, at the ST's full speed. (Its name belongs to its owner, who has nothing
 to do with this project.)*
 
 It is young: expect faults, and do not try it on a disk whose contents you need.
@@ -25,16 +25,19 @@ It is young: expect faults, and do not try it on a disk whose contents you need.
 - **Drivers** for IDE and SATA disks, floppies, USB keyboards, mice and sticks, VESA graphics, a few 3dfx cards, sound cards from
   the Sound Blaster to Intel HDA, and common Ethernet cards ([list](docs/hardware.md))
 - **The GEM desktop** in 16 or 32 bits of colour, with several screens that can be dragged down as on an Amiga
-- **A control panel** with modules for sound, network, clock and 22 keyboard layouts
+- **A control panel** with modules for sound, network, clock, joystick and 22 keyboard layouts
+- **New in 0.4: a games launcher** for the old games you own at GOG, sorted by what your PC can run, and DOS games with a joystick,
+  at the right speed, and over the network ([how](docs/games.md))
 
 | Programs | How |
 |---|---|
 | Written for gem4x86 | Compiled with the [SDK](https://github.com/slaapliedje/tosx86-sdk) |
-| Many for the Atari ST | Their 68000 code is emulated, their system calls are answered by the PC's own code. New in 0.3: many games too, with a joystick on the arrow keys ([how](docs/programs.md#atari-st-games)) |
-| Many for DOS | Straight on the processor. Doom runs, with sound |
+| Many for the Atari ST | Their 68000 code is emulated, their system calls are answered by the PC's own code. Many games too, with a joystick on the arrow keys ([how](docs/programs.md#atari-st-games)) |
+| Many for DOS | Straight on the processor, held back to the speed a game wants ([how](docs/games.md)) |
 | The first ones for Windows 9x | Straight on the processor, with our own Windows functions and a little DirectX. Unreal Tournament and the first two Myths run on a Voodoo 3 ([what else that needs](docs/programs.md#windows)) |
 
-What we have tried, and what does not run: [docs/programs.md](docs/programs.md).
+What we have tried, and what does not run: [docs/programs.md](docs/programs.md), and for games the
+[compatibility list](https://slaapliedje.github.io/gem4x86-compatibility/).
 
 ## Trying it
 

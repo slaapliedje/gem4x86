@@ -25,7 +25,8 @@ Linked into the programs, from the [SDK](https://github.com/slaapliedje/tosx86-s
 | [gemlib](https://github.com/slaapliedje/gemlib/tree/x86), the GEM bindings | public domain |
 
 The games launcher (`make games`, `apps/games`) is compiled together with the network code of
-[Manx](https://github.com/slaapliedje/manx) (GPL 2 or later), which has [BearSSL](https://bearssl.org/) in it (MIT). Their sources are not in here.
+[Manx](https://github.com/slaapliedje/manx) (GPL 2 or later), which has [BearSSL](https://bearssl.org/) in it (MIT). Their sources are not in here. Beside it on the disk image is
+`ROOTS.PEM`, the certificates that [Mozilla](https://wiki.mozilla.org/CA) trusts (MPL 2.0).
 
 On the disk image (`make image`) there is also **[GRUB](https://www.gnu.org/software/grub/)**, which starts the kernel: a program of
 its own, under the GPL version 3 or later. Its source, in the version used, goes with each release that has an image.

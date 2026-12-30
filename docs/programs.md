@@ -31,6 +31,9 @@ A game like this needs a lot of memory. We have only tried it with 384 MB.
 
 ## DOS
 
+How to set their speed, the joystick and the network: [games.md](games.md). More than 100 games from GOG have been started, most of
+them for a minute by a script: see the [compatibility list](https://slaapliedje.github.io/gem4x86-compatibility/). Besides those:
+
 Doom (with sound, also on a Gravis UltraSound), Commander Keen, several Ultimas, Wing Commander, Tomb Raider with 3dfx graphics (with
 `GLIDE2X.OVL` from the same place), RetroWP, GACS and OpenUA.
 
@@ -40,7 +43,7 @@ NEOchrome, Spectrum 512, Calamus 1.04, PageStream 2.2 and AtariWorks.
 
 ## Atari ST: games
 
-New in 0.3: programs get the memory of a real ST, a 68000, and its keyboard chip.
+Programs get the memory of a real ST, a 68000, and its keyboard chip.
 
 **The joystick is on the arrow keys, Ctrl fires, Ctrl+Alt+Del ends the game.** If the screen stays black, try the space bar: some games
 wait for it without a word.

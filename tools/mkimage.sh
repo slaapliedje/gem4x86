@@ -13,6 +13,16 @@ mcopy -o -i "$fs" build/XGEM.CNF ::XGEM
 mcopy -s -o -i "$fs" build/cpanel/CPANEL.ACC build/cpanel/CPANEL.RSC build/cpanel/CPX ::
 mmd -i "$fs" ::TOOLS
 mcopy -o -i "$fs" build/cdimage/CDIMAGE.PRG build/gotek/GOTEK.APP ::TOOLS
+# the games launcher, if Manx is there, whose network code it needs, and a list of certificates (CA=FILE)
+MANX=${MANX:-$PWD/../manx-tosx86} CA=${CA:-/etc/ssl/certs/ca-certificates.crt}
+if [ -f "$MANX/build/tosx86/libbearssl.a" ] && [ -f "$CA" ]; then
+	make -s games MANX="$MANX"
+	mmd -i "$fs" ::GAMES
+	mcopy -o -i "$fs" build/games/GAMES.APP ::GAMES
+	mcopy -o -i "$fs" "$CA" ::GAMES/ROOTS.PEM
+else
+	echo "mkimage: without the games launcher (no $MANX/build/tosx86/libbearssl.a, or no $CA)"
+fi
 mcopy -o -i "$fs" COPYING ::COPYING.TXT
 sed 's/$/\r/' LICENSES.md > build/LICENSES.TXT
 mcopy -o -i "$fs" build/LICENSES.TXT ::
