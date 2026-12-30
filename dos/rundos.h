@@ -4,6 +4,7 @@
 
 #include <stddef.h>
 #include <tos/vm86.h>
+#include "vga.h"
 
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -89,6 +90,9 @@ void port_out(u32 port, u32 v, int size);
 void tty(u8 c);                         /* INT 10h's teletype, on page 0 */
 int key_get(int take);                  /* the BIOS buffer: ascii | scan << 8, or -1 */
 extern int console;                     /* output still goes to the TOS console */
+void go_full(void);                     /* the DOS screen, from now on */
+void mouse_mode(int m);                 /* the program has set this video mode */
+int mouse_shown(int *x, int *y);        /* the pointer is shown, there */
 
 /* screen.c */
 void screen_init(void);

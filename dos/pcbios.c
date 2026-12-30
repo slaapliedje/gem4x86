@@ -13,7 +13,7 @@
 #define ROMFONT 0xC0100u                /* the three fonts, as in fonts[] */
 
 int console = 1;
-static void mouse_mode(int m);
+void mouse_mode(int m);
 static void mouse_show(void);
 static u16 mirror[80 * 25];             /* what tty() has put on the screen: other changes are the program's own */
 
@@ -22,7 +22,7 @@ static u16 mirror[80 * 25];             /* what tty() has put on the screen: oth
 static u32 page_at(u32 p) { return VIDEO + (p & 7) * M16(0x44C); }
 static u32 rows(void) { return M8(0x484) + 1u; }
 
-static void go_full(void)
+void go_full(void)
 {
 	if (console) {
 		console = 0;
@@ -157,6 +157,8 @@ static int video(void)
 		go_full();
 	if (hw)
 		return to_card();
+	if (soft_vga && vga_video())
+		return DONE;
 	switch (fn) {
 	case 0x00: set_mode((int)AL); break;
 	case 0x01: M16(0x460) = (u16)CX; break;
@@ -554,7 +556,7 @@ void mouse_tell(void)
 
 static int mode_w = 640, mode_h = 200, cell_w = 8;      /* the mouse's coordinates */
 
-static void mouse_mode(int m)           /* the program sets this video mode */
+void mouse_mode(int m)                  /* the program sets this video mode */
 {
 	mode_w = 640;
 	mode_h = m == 0x0F || m == 0x10 ? 350 : m == 0x11 || m == 0x12 ? 480 : 200;
@@ -625,6 +627,7 @@ static int mouse(void)
 }
 
 int mouse_cell(void) { return ms.hidden > 0 ? -1 : ms.y / 8 * 80 + ms.x / 8; }
+int mouse_shown(int *x, int *y) { *x = ms.x; *y = ms.y; return ms.hidden <= 0; }
 
 /* ---- the timer, the clock ----------------------------------------------------------------- */
 
@@ -932,6 +935,14 @@ u32 port_in(u32 p, int size)
 	u32 v;
 	if (p >= 0xCF8 && voodoo_in(p, size, &v))
 		return v;
+	if (soft_vga && vga_on() && vga_in(p, &v)) {
+		for (int i = 1; i < size; i++) {
+			u32 b = 0xFF;
+			(void)vga_in(p + (u32)i, &b);
+			v |= b << (8 * i);
+		}
+		return v;
+	}
 	v = in8(p);
 	for (int i = 1; i < size; i++)
 		v |= in8(p + (u32)i) << (8 * i);
@@ -942,6 +953,11 @@ void port_out(u32 p, u32 v, int size)
 {
 	if (p >= 0xCF8 && voodoo_out(p, v, size))
 		return;
+	if (soft_vga && vga_on() && p >= 0x3C0 && p <= 0x3DA) {
+		for (int i = 0; i < size; i++)
+			(void)vga_out(p + (u32)i, v >> (8 * i) & 0xFF);
+		return;
+	}
 	for (int i = 0; i < size; i++)
 		out8(p + (u32)i, v >> (8 * i) & 0xFF);
 }

@@ -1,5 +1,5 @@
 # The DOS runner (dos/rundos.c), carried by the i386 PC kernel (kernel/dosblob.S)
-DOS_OBJ := $(addprefix build/dos/,rundos.o pcbios.o dos.o drives.o shell.o pad.o screen.o sound.o gus.o voodoo.o cdrom.o ipx.o seal.o opl.o mem.o dpmi.o font8x16.o)
+DOS_OBJ := $(addprefix build/dos/,rundos.o pcbios.o dos.o drives.o shell.o pad.o screen.o vga.o sound.o gus.o voodoo.o cdrom.o ipx.o seal.o opl.o mem.o dpmi.o font8x16.o)
 build/dos/%.o: dos/%.c $(MINTLIB_GEN)
 	@mkdir -p $(@D)
 	$(CC) $(call SDK_CFLAGS,i386) $(WARN) $(DOS_EXTRA) -Wno-sign-conversion -Wno-shadow -Iinclude -fno-strict-aliasing -MMD -c $< -o $@

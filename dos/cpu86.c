@@ -19,6 +19,7 @@
 #include <setjmp.h>
 #include <tos/joy.h>
 #include "cpu86.h"
+#include "vga.h"
 
 typedef unsigned char u8;
 typedef signed char s8;
@@ -59,8 +60,9 @@ static int ltop;                        /* 7, 15 or 31 */
 static int msz, asz, segov, rep;        /* this instruction's operand and address size, override, F2 or F3 */
 static u32 modrm, mreg, mrm, moff;
 static int misreg, mseg;
-static u8 *pg[272];                     /* the first 1088 KB, 4 KB at a time: where they are */
+static u8 *pg[272];                     /* the first 1088 KB, 4 KB at a time: where they are; 0: vga.c's */
 static u32 pg_mem;
+static int planar;                      /* A0000-AFFFF are vga.c's, as pg has it */
 static struct { u32 v, p[4]; } ems;
 static struct vm86 *U;
 static jmp_buf out;
@@ -82,6 +84,10 @@ static void pages(void)
 			if (p && at < 256)
 				pg[at] = (u8 *)(uintptr_t)(p + (i & 3) * 4096u);
 		}
+	planar = vga_planar;
+	if (planar)
+		for (u32 i = 0xA0; i < 0xB0; i++)
+			pg[i] = 0;
 }
 
 void cpu86_ems(unsigned int v, const unsigned int *p)
@@ -104,8 +110,27 @@ static _Noreturn void leave(long why)
 /* What the processor would refuse with #GP: the runner sees it as VM_INSN, as on the PC (v86.c's simple() knows it not) */
 static _Noreturn void gp(void) { leave(VM_INSN); }
 
+static u32 vga_rdn(u32 lin, int n)
+{
+	u32 v = 0;
+	for (int i = 0; i < n; i++)
+		v |= (pg[(lin + (u32)i) >> 12] ? *at(lin + (u32)i) : vga_rd(lin + (u32)i - 0xA0000)) << (8 * i);
+	return v;
+}
+
+static void vga_wrn(u32 lin, int n, u32 v)
+{
+	for (int i = 0; i < n; i++)
+		if (pg[(lin + (u32)i) >> 12])
+			*at(lin + (u32)i) = (u8)(v >> (8 * i));
+		else
+			vga_wr(lin + (u32)i - 0xA0000, v >> (8 * i) & 0xFF);
+}
+
 static u32 rdlin(u32 lin, int n)
 {
+	if (!pg[lin >> 12] || !pg[(lin + (u32)n - 1) >> 12])
+		return vga_rdn(lin, n);
 	if ((lin & 0xFFF) <= 0x1000u - (u32)n) {
 		const u8 *p = at(lin);
 		if (n == 1)
@@ -127,6 +152,10 @@ static u32 rdlin(u32 lin, int n)
 
 static void wrlin(u32 lin, int n, u32 v)
 {
+	if (!pg[lin >> 12] || !pg[(lin + (u32)n - 1) >> 12]) {
+		vga_wrn(lin, n, v);
+		return;
+	}
 	if ((lin & 0xFFF) <= 0x1000u - (u32)n) {
 		u8 *p = at(lin);
 		if (n == 1)
@@ -583,6 +612,43 @@ latch:                  v = U->pitcount + (hz200() - U->pithz) * 5966 + pit_part
 	}
 	setreg(EAX, 1, v);
 	return 1;
+}
+
+/* vga.c's ports, without leaving; reading 3DAh is not counted against the program's share of the tick, but its
+ * clock goes on with it */
+static u32 waited;
+
+static int vga_quick(u32 op)
+{
+	u32 p = R[EDX] & 0xFFFF, v;
+	if (!soft_vga || !vga_on() || p < 0x3C0 || p > 0x3DA)
+		return 0;
+	int n = op & 1 ? msz : 1;
+	if (op == 0xEC || op == 0xED) {
+		u32 r = 0;
+		for (int i = 0; i < n; i++) {
+			v = 0xFF;
+			(void)vga_in(p + (u32)i, &v);
+			r |= v << (8 * i);
+		}
+		if (p == 0x3DA) {
+			waited++;
+			ins_tick = ins_tick ? ins_tick - 1 : 0;
+		}
+		setreg(EAX, n, r);
+		return 1;
+	}
+	for (int i = 0; i < n; i++)
+		(void)vga_out(p + (u32)i, R[EAX] >> (8 * i) & 0xFF);
+	if (vga_planar != planar)
+		pages();
+	return 1;
+}
+
+static u32 now_us(void)                 /* the time as the program has seen it go */
+{
+	u32 part = per_tick ? (u32)((u64)(ins_tick + waited) * 5000 / per_tick) : 0;
+	return hz200() * 5000u + (part > 4999 ? 4999 : part);
 }
 
 static _Noreturn void port_insn(void)   /* for the runner; waiting for the retrace is not counted */
@@ -1283,8 +1349,14 @@ static void exec1(void)
 	case 0xEC: case 0xEE:
 		if (msz == 2 && (opl_quick(op, R[EDX]) || pit_quick(op == 0xEC, R[EDX])))
 			return;
+		if (vga_quick(op))
+			return;
 		port_insn();
-	case 0xE5: case 0xE7: case 0xED: case 0xEF:
+	case 0xE5: case 0xE7:
+		port_insn();
+	case 0xED: case 0xEF:
+		if (vga_quick(op))
+			return;
 		port_insn();
 	case 0xE8: {
 		s32 d = n == 2 ? (s16)fetch16() : (s32)fetch32();
@@ -1360,7 +1432,7 @@ static void load(struct vm86 *u)
 	setseg(CS, u->cs); setseg(SS, u->ss); setseg(DS, u->ds); setseg(ES, u->es); setseg(FS, u->fs); setseg(GS, u->gs);
 	fl = u->eflags & (TFL | VFL);
 	lazy = 0;
-	if (pg_mem != u->mem) {
+	if (pg_mem != u->mem || planar != vga_planar) {
 		pg_mem = u->mem;
 		pages();
 	}
@@ -1387,14 +1459,14 @@ static void timing(void)
 				U->fastest = per_tick / 5;
 		}
 		tick_at = t;
-		ins_tick = 0;
+		ins_tick = waited = 0;
 		leave(VM_TICK);
 	}
 	if (budget && ins_tick >= budget) {
 		while (hz200() == tick_at)
 			wait_ms();
 		tick_at = hz200();
-		ins_tick = 0;
+		ins_tick = waited = 0;
 		leave(VM_TICK);
 	}
 }
@@ -1403,6 +1475,8 @@ long cpu86_run(struct vm86 *u)
 {
 	if (u->pm)
 		return -32;
+	soft_vga = 1;                           /* A0000 can go to vga.c here */
+	vga_clock = now_us;
 	U = u;
 	load(u);
 	/* its share of a tick; the first ticks go as fast as they can, to know how fast that is */

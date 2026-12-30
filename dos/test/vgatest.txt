@@ -1,0 +1,26 @@
+mode 12, 80 columns
+one byte a plane: 11 22 44 88
+write mode 1, copied: 11 22 44 88
+set/reset 5: ff 00 ff 00
+bit mask 0f over the latches: ff 0f ff 0f
+and: f0 00 f0 00
+or: f0 f0 f0 f0
+xor: 00 00 00 00
+rotated by 3: 30 30 30 30
+write mode 2, colour a: 00 ff 00 ff
+write mode 3, colour c, 3c: 00 c3 3c ff
+read mode 1: 00 ff, plane 2 left out 11
+registers: map mask 0f, bit mask ff, mode 00
+BIOS pixel 5: 5, xor 3: 6
+attribute 6: 14
+attribute 6 set: 21
+DAC 7: 1 2 3, state 3
+DAC 9: 60 61 62, write index 10
+teletype: pixels of colour 14 1, cursor at 1
+13h: BIOS pixel 77, colour 20 14
+unchained, at 0: 40 41 42 43
+unchained, at 4: 44 45 46 47
+chained again: 40 41 42 43 44 45 46 47 00 77 99 00
+mode 4: 30 20, back 3
+mode 6: 40, back 1
+retrace: about 70 a second 1, display-enable within the frame 1

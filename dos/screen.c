@@ -135,7 +135,8 @@ void screen_close(void)
 	if (!open_)
 		return;
 	open_ = 0;
-	int was = M8(0x449), text = !hw || was <= 3 || was == 7;
+	int was = M8(0x449), text = (!hw && !vga_on()) || was <= 3 || was == 7;
+	vga_off();
 	if (hw) {
 		if (text)
 			memcpy(mem + 0xB8000, (void *)0xB8000, 0x8000);
@@ -210,6 +211,11 @@ void screen_draw(void)
 	u32 at = 0;
 	if (!open_ || hw)
 		return;
+	if (soft_vga && vga_on()) {
+		vga_draw(scr);
+		lines = 0;                      /* and the text afresh, after */
+		return;
+	}
 	if (rows > 50) rows = 50;
 	if (h != 8 && h != 14) h = 16;
 	if (rows * h > 400) h = 8;
