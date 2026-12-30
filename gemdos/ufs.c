@@ -1383,6 +1383,8 @@ long ufs_dispatch(long *a, int *done)
 				*done = 1;
 				return syshnd(h) ? 0 : EIHNDL;
 			}
+			if ((uint)(a[3] & 0xffff) == 0x4604)    /* FTRUNCATE: GEMDOS's */
+				return 0;
 			*done = 1;
 			return EINVFN;
 		}

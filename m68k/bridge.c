@@ -434,6 +434,10 @@ u32 do_gemdos(u32 a, u32 frame, int is_super)
 		v[0] = (long)bounce;
 	else if (fion)
 		v[1] = (long)bounce;
+	else if (c->post == FCNTL && (u16)v[2] == 0x4604) {     /* FTRUNCATE: the length, as we have it */
+		bounce[0] = (long)rl((u32)v[1]);
+		v[1] = (long)bounce;
+	}
 	long r = trap1v(fn, v);
 	if (fn == 0x2F)
 		return guest((u32)r);

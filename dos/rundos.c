@@ -42,9 +42,12 @@ static int napped;
  * real mode, and all there is for one in protected mode. */
 static u32 speed_want;
 static int speed_auto;
+static int speed_own, speed_new;        /* the game's own, remembered (pad.c); just chosen with the keys */
 
 void speed_set(const char *s)
 {
+	if (speed_own)
+		return;
 	const char *n = strpbrk(s, "0123456789");
 	speed_auto = 0;
 	speed_want = 0;
@@ -54,6 +57,25 @@ void speed_set(const char *s)
 		speed_auto = 1;
 	else if (n && !strchr(n, '%'))
 		speed_want = (u32)atoi(n);
+}
+
+void speed_keep(const char *s)
+{
+	char b[80];
+	speed_set(s);
+	speed_own = 1;
+	snprintf(b, sizeof b, "DOS program: speed %s, remembered", s);
+	(void)__x86_trap14(0x5612L, (long)b);
+}
+
+int speed_kept(char *b, size_t n)       /* true: it was changed; b: what to remember, or "" */
+{
+	b[0] = 0;
+	if (speed_own && speed_want)
+		snprintf(b, n, "%u", (unsigned)speed_want);
+	else if (speed_own)
+		snprintf(b, n, speed_auto ? "auto" : "max");
+	return speed_new;
 }
 
 static void speed_now(void)
@@ -70,6 +92,7 @@ void speed_key(int up)                  /* a fifth more or less */
 	if (v < 100)
 		v = 100;
 	speed_auto = 0;
+	speed_own = speed_new = 1;
 	speed_want = cpu.fastest && v >= cpu.fastest ? 0 : v;
 	sprintf(b, "DOS program: speed %u of %u", (unsigned)speed_want, (unsigned)cpu.fastest);
 	(void)__x86_trap14(0x5612L, (long)b);
@@ -84,6 +107,7 @@ void nap(void)
 void quit(int code)
 {
 	dos_quit();
+	pad_close();
 	snd_close();
 	screen_wait();
 	screen_close();
@@ -380,6 +404,7 @@ int main(void)
 	screen_managed();
 	snd_open();
 	gus_open();
+	pad_init(prog, bios_stick());
 	dos_init(prog, tail, environ);
 
 	(void)setjmp(top);

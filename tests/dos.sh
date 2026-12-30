@@ -81,10 +81,31 @@ for (name, hz, over), (s, e) in zip(WANT, segs[-6:]):
 sys.exit(print("   ", bad) or bool(bad))
 PY
 	say $? "tones"
+	# a digital joystick's hat and buttons type keys, one is chosen in the program, and its speed is remembered (dos/pad.c)
+	mkdir -p build/test-dos/p
+	PATH=$WATCOM/binl64:$PATH INCLUDE=$WATCOM/h wcl -q -bt=dos -ms -0 -w0 dos/test/pad.c -fo=build/test-dos/pad.o -fe=build/test-dos/p/PAD.EXE || exit 1
+	BOOT=movejoy timeout 150 tests/dos.py pad build/test-dos/p wait:36 "type:pad 12" wait:3 key:ctrl-f11 wait:1 key:ctrl-f10 wait:1 key:x "until:pad done" \
+		wait:1 "type:pad 12" wait:20 > build/test-dos/pad.out
+	for f in PAD.TXT GEM4X86.CFG; do mtype -i build/test-dos/pad.img@@1048576 ::$f 2> /dev/null | tr -d '\r'; done > build/test-dos/pad.txt
+	python3 - <<'PY'
+import re, sys
+t = open("build/test-dos/pad.txt").read(); log = open("build/test-dos/pad.log", encoding="latin-1").read(); l = t.splitlines()
+one, two = (set(x.split()) for x in l[:2]); cfg = dict(x.split() for x in l[2:] if not x.startswith(";"))
+std = {"48", "4d", "50", "4b", "39", "0f", "19"}; keys = {"hat-up": "48", "hat-right": "4d", "hat-down": "50", "hat-left": "4b", "button-5": "39", "button-7": "0f", "button-9": "19", "button-3": None}
+x = [k for k, v in cfg.items() if v == "x"]
+bad = []
+if len(x) != 1: bad.append("chosen: %s" % x)
+if not cfg.get("speed", "").isdigit(): bad.append("speed")
+if "speed %s, remembered" % cfg.get("speed") not in log: bad.append("speed not used")
+if len(std - one - {"19"}) > 1: bad.append("first %s" % sorted(one))
+if "2d" not in two or (x and keys.get(x[0]) in two): bad.append("second %s" % sorted(two))
+sys.exit(print("   ", x, cfg.get("speed"), sorted(two), bad) or bool(bad))
+PY
+	say $? "the joystick's hat and buttons as keys, and a remembered speed"
 	# the CD interface, with a disc that is an image with sound tracks (.CUE)
 	if [ -d "${TOSX86_SDK:-$PWD/../tosx86-sdk}/build" ] && command -v genisoimage > /dev/null; then
 		rm -rf build/test-dos/cd; mkdir -p build/test-dos/cd build/test-cd
-		[ -f build/test-cd/one.iso ] || python3 tests/cd/mkcd.py build/test-cd
+		[ -f build/test-cd/one.iso ] || { make -s build/apps64/HELLO.PRG; python3 tests/cd/mkcd.py build/test-cd; }
 		PATH=${TOSX86_SDK:-$PWD/../tosx86-sdk}/bin:$PATH i386-tos-gcc -O2 -w -o build/test-dos/cd/CDIN.TOS tests/cd/cdin.c > /dev/null || exit 1
 		PATH=$WATCOM/binl64:$PATH INCLUDE=$WATCOM/h wcl -q -bt=dos -ml -0 -w0 dos/test/mscdex.c -fo=build/test-dos/mscdex.o \
 			-fe=build/test-dos/cd/CDDOS.EXE || exit 1

@@ -106,6 +106,7 @@ long f_open(const char *path, int mode, OFD **o);
 long f_create(const char *path, int attr, OFD **o);
 long f_readwrite(OFD *o, int write, ulong n, void *buf);
 long f_seek(OFD *o, long where, int how);
+long f_cut(OFD *o, ulong len);
 long f_drop(OFD *o);                    /* one reference */
 long f_delete(const char *path);
 long f_rename(const char *from, const char *to);

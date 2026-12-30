@@ -440,6 +440,10 @@ static long call(const volatile long *a)
 	case 0x4E: return f_first(p1, w2);
 	case 0x4F: return f_next();
 	case 0x56: return f_rename(p2, p3);
+	case 0x104:                             /* Fcntl(h, &length, FTRUNCATE); gemdos/ufs.c does the others */
+		if (!(o = syshnd(w1)))
+			return EIHNDL;
+		return (uint)a[3] != 0x4604 || ofdisatty(o) ? EINVFN : f_cut(o, *(ulong *)p2);
 	case 0x119: {                           /* Pdomain */
 		struct pdx *x = pdx_of(run);
 		r = x->domain;

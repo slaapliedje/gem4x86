@@ -41,6 +41,13 @@ static void files(void)
 	at = lseek(h, 20, 0);                   /* behind the end */
 	write(h, "x", 1);
 	printf("size %ld after a gap to %ld\n", filelength(h), at);
+	h2 = open("DTEST\\C.TXT", O_CREAT | O_TRUNC | O_RDWR | O_BINARY, 0600);
+	for (n = 0; n < 300; n++) write(h2, "a line of thirty characters...", 30);
+	lseek(h2, 4000, 0); _dos_write(h2, "", 0, &d); at = filelength(h2);
+	lseek(h2, 0, 2); write(h2, "more", 4);
+	printf("cut to %ld, then %ld", at, filelength(h2)); close(h2);
+	h2 = open("DTEST\\C.TXT", O_CREAT | O_TRUNC | O_RDWR | O_BINARY, 0600);
+	printf(", made anew %ld\n", filelength(h2)); close(h2); remove("DTEST\\C.TXT");
 	_dos_setftime(h, (1995 - 1980) << 9 | 6 << 5 | 15, 12 << 11 | 30 << 5);
 	_dos_getftime(h, &d, &t);
 	printf("stamp %04x %04x\n", d, t);

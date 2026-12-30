@@ -150,6 +150,14 @@ void dos_drive(int d);
 void dos_low(u32 kb);
 void speed_set(const char *s);          /* DOSBox's cycles=: "auto", "max", "fixed 4000", "4000" */
 void speed_key(int up);
+void speed_keep(const char *s);         /* the same, and speed_set doesn't change it any more */
+int speed_kept(char *b, size_t n);
+
+/* pad.c: the joystick's hat and further buttons as keys; what a game remembers */
+void pad_init(const char *prog, int stick);
+int pad_next(int ctrl);
+void pad_close(void);
+int bios_stick(void);
 
 /* ipx.c: the network of DOS games */
 int ipx_there(void);

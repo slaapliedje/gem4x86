@@ -1030,6 +1030,44 @@ long f_seek(OFD *o, long where, int how)
 	return to;
 }
 
+/* The file ends after len bytes; it can't become longer this way */
+long f_cut(OFD *o, ulong len)
+{
+	DFD *d = o->o_dfd;
+	if (!o->mode || (d->attr & A_RO))
+		return EACCDN;
+	check(d);
+	if (len > d->dfd_fileln)
+		return ERANGE;
+	if (len == d->dfd_fileln)
+		return 0;
+	VOL *v = d->vol;
+	ulong clsize = v->spc * SEC, rest = 0, last = 0;
+	if (!len) {
+		rest = d->start;
+		d->start = 0;
+	} else if ((last = cluster(o, (len - 1) / clsize, 0)) != 0)
+		rest = fat_get(v, last);
+	d->dfd_fileln = len;
+	d->time = realtime;
+	d->date = realdate;
+	d->attr |= A_ARCHIVE;
+	for (OFD *p = ofds; p < &ofds[NOFD]; p++)
+		if (p->refs && p->o_dfd == d) {
+			p->cl = 0;
+			if (p->o_bytnum > len)
+				p->o_bytnum = len;
+		}
+	write_entry(d);
+	if (chained(v, rest)) {
+		if (last)
+			fat_set(v, last, EOC);
+		fat_free(v, rest);
+	}
+	fs_sync();
+	return 0;
+}
+
 long f_datime(OFD *o, uint *t, int set)
 {
 	DFD *d = o->o_dfd;

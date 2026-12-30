@@ -26,6 +26,7 @@ for seed in ${SEEDS:-1 2 3}; do
 		mtype -i build/test-m68k/gem/ops-$k.img@@1048576 ::APP/OPS.LOG 2> /dev/null | tr -d '\r' > $B.log
 		bad=
 		[ "$(tail -1 $B.log)" = END ] || bad="stopped early"
+		grep -q "cut.*WRONG" $B.log && bad="$bad a file cut wrongly"
 		for i in 0 1 2; do
 			dd if=$B.img of=$B.part bs=1M iflag=skip_bytes,count_bytes skip=$((S[i] * 512)) count=$((N[i] * 512)) conv=sparse status=none
 			if ! fsck.fat -n $B.part > $B-$i.fsck 2>&1 && grep -v "^fsck.fat\|clusters$\|Free cluster summary uninitialized\|^$" $B-$i.fsck > $B-$i.bad; then

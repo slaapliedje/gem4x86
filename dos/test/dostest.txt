@@ -4,6 +4,7 @@ DOS 5, argc 2
 mkdir 0 again -1
 wrote 12, at 7 read 'world'
 size 21 after a gap to 20
+cut to 4000, then 4004, made anew 0
 stamp 1ecf 63c0
 dup shares the position: 3
 closed: -6

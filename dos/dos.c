@@ -786,8 +786,10 @@ static int f_write(void)
 			(void)Bconout(f->dev == D_PRN ? 0 : 1, p[i]);
 		break;
 	case D_FILE:
-		if (!CX)                        /* cut the file here */
-			return result(Fcntl((short)f->tos, Fseek(0, (short)f->tos, 1), 0x4604) < 0 ? 0 : 0);
+		if (!CX) {                      /* cut the file here */
+			long to = Fseek(0, (short)f->tos, 1), r = Fcntl((short)f->tos, (long)&to, 0x4604);
+			return r < 0 ? fail(5) : result(0);
+		}
 		return result(Fwrite((short)f->tos, (long)CX, p));
 	}
 	return result((long)CX);

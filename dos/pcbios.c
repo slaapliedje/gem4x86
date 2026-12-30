@@ -677,10 +677,10 @@ void bios_tick(void)
 			irq_raise(1);
 		}
 	} else if (!kbd_full && !(in_service & 2) && !(mask & 2)) {
-		long k = __x86_trap14((long)X_VMINPUT, 2L);
+		static int held;
+		long k = pad_next(held == 1);
 		if (k >= 0) {
 			/* Ctrl-Alt-Del, whoever has the keyboard interrupt: out of here */
-			static int held;
 			int key = (int)k & 0x7F, bit = key == 0x1D ? 1 : key == 0x38 ? 2 : 0;
 			held = k & 0x80 ? held & ~bit : held | bit;
 			if (k == 0x53 && held == 3)
@@ -1035,7 +1035,8 @@ int bios_service(int n)
 	return -1;
 }
 
-static int joystick;
+static int joystick;                    /* 1: an ordinary one, 2: a digital one */
+int bios_stick(void) { return joystick == 2; }
 
 void bios_init(void)
 {
@@ -1059,7 +1060,7 @@ void bios_init(void)
 	memcpy(mem + 0xFFFF5, "01/01/92\0\374", 10);
 	M8(0xFFFF0) = 0xCD;                             /* reset: INT 19h */
 	M8(0xFFFF1) = 0x19;
-	{ struct joy j = { .size = sizeof j }; joystick = __x86_trap14((long)X_JOY, (long)&j, 0L, 0L) == 1; }
+	{ struct joy j = { .size = sizeof j }; joystick = __x86_trap14((long)X_JOY, (long)&j, 0L, 0L) == 1 ? j.type : 0; }
 	M16(0x410) = joystick ? 0x1026 : 0x0026;                            /* mouse, maths chip, 80 columns in colour */
 	M16(0x413) = 640;
 	M16(0x41A) = M16(0x41C) = M16(0x480) = 0x1E;

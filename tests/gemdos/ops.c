@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <osbind.h>
+#include <mintbind.h>
 
 static unsigned long seed;
 static unsigned rnd(unsigned n) { seed = seed * 1103515245u + 12345; return (unsigned)(seed >> 12) % n; }
@@ -67,6 +68,11 @@ int main(void)
 			for (unsigned j = 0; j < n; j++) buf[j] = (unsigned char)(i * 31 + j * 7 + (j >> 8));
 			r = Fwrite((short)h, (long)n, buf);
 			fprintf(out, "%ld write %u %u %ld\n", i, k, n, r);
+			if (!tame && !rnd(3)) {         /* cut it somewhere: it has that length then, and what was before the cut */
+				long len = Fseek(0, (short)h, 2), to = len > 0 ? (long)rnd((unsigned)len + 1) : 0, end;
+				r = Fcntl((short)h, (long)&to, 0x4604); end = Fseek(0, (short)h, 2);
+				fprintf(out, "%ld cut %u %ld %ld %ld %s\n", i, k, len, to, r, len < 0 || end == (r ? len : to) ? "ok" : "WRONG");
+			}
 		} else if (op < 66) {
 			if (h < 0) continue;
 			unsigned long x = 0;
