@@ -42,8 +42,9 @@ The next start uses the same speed again.
 ## DOS games: the joystick
 
 Joysticks on the **game port** work: ordinary ones, and Microsoft's digital SideWinders. The control panel's **Joystick** module shows
-what the stick does, and calibrates it. **USB** joysticks and game pads, wired Xbox 360 pads among them, have a driver too, which has only
-been tried in emulators so far.
+what the stick does, and calibrates it. **USB** joysticks and game pads have a driver too, which has only been
+tried in emulators so far: ordinary ones (HID), and wired pads for the Xbox 360. Pads for the Xbox One and later don't work yet. Plug it in
+before you start the PC. If there is a joystick on the game port, games get that one.
 
 DOS games know four buttons at most, and no hat. So on a digital stick the rest types keys:
 
