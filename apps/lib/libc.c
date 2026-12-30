@@ -56,6 +56,43 @@ char *strcat(char *d, const char *s)
 	return d;
 }
 
+char *strncpy(char *d, const char *s, size_t n)
+{
+	size_t i = 0;
+	for (; i < n && s[i]; i++)
+		d[i] = s[i];
+	for (; i < n; i++)
+		d[i] = 0;
+	return d;
+}
+
+char *strncat(char *d, const char *s, size_t n)
+{
+	char *e = d + strlen(d);
+	while (n-- && *s)
+		*e++ = *s++;
+	*e = 0;
+	return d;
+}
+
+char *strstr(const char *h, const char *n)
+{
+	size_t k = strlen(n);
+	for (; *h; h++)
+		if (!strncmp(h, n, k))
+			return (char *)h;
+	return k ? NULL : (char *)h;
+}
+
+char *strpbrk(const char *s, const char *set)
+{
+	for (; *s; s++)
+		for (const char *t = set; *t; t++)
+			if (*s == *t)
+				return (char *)s;
+	return NULL;
+}
+
 char *strchr(const char *s, int c)
 {
 	for (;; s++) {
@@ -257,7 +294,7 @@ int printf(const char *fmt, ...)
 }
 
 /* ---- start-up ---------------------------------------------------------------- */
-int main(int argc, char **argv);
+int main(int argc, char **argv, char **envp);   /* envp NULL: there is no environment here */
 int __main(void);
 
 int __main(void)
@@ -280,5 +317,5 @@ int __main(void)
 			p++;
 	}
 	argv[argc] = NULL;
-	return main(argc, argv);
+	return main(argc, argv, NULL);
 }

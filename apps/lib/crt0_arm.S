@@ -4,7 +4,9 @@
  * BSS), then main(), then Pterm.
  * The AES starts a desk accessory the same way but with p_parent NULL (the
  * 68000's a0 test); its TPA is already shrunk, so it skips the Mshrink.
- * _app is 1 for a program, 0 for an accessory. */
+ * _app is 1 for a program, 0 for an accessory.
+ * A program that defines _stksize (as for MiNTLib) has a stack that large
+ * above its BSS, in what it keeps of its TPA; else the 16 KB below. */
 	.syntax unified
 	.arm
 	.section .text.start, "ax"
@@ -25,7 +27,16 @@ _start:
 	ldr	r1, [r0, #0x1c]
 	add	r3, r3, r1
 	add	r3, r3, #0x100
-	mov	r2, r0                          @ Mshrink(0, base, size)
+	ldr	r1, =_stksize
+	ldr	r1, [r1]
+	cmp	r1, #0
+	beq	2f
+	add	r1, r1, #7
+	bic	r1, r1, #7
+	add	r3, r3, r1
+	add	r1, r0, r3                      @ its top
+	bic	sp, r1, #7
+2:	mov	r2, r0                          @ Mshrink(0, base, size)
 	mov	r1, #0
 	mov	r0, #0x4A
 	bl	gemdos
@@ -42,18 +53,30 @@ _start:
  * as it was. In supervisor mode (after Super) the svc takes lr: r12 keeps it. */
 	.text
 	.global gemdos, bios, xbios, trap2
+/* MiNTLib's osbind.h on TOS/x86 (mint/arch/x86trap.h) makes each trap such a call, under these names. */
+	.global __x86_trap1, __x86_trap13, __x86_trap14
+__x86_trap1:
 gemdos:	mov	r12, lr
 	svc	#1
 	bx	r12
 trap2:	mov	r12, lr                         @ trap2(0x73, pb): the VDI
 	svc	#2
 	bx	r12
+__x86_trap13:
 bios:	mov	r12, lr
 	svc	#13
 	bx	r12
+__x86_trap14:
 xbios:	mov	r12, lr
 	svc	#14
 	bx	r12
+
+/* 0 unless the program has one of its own (a weak definition: a weak reference would be 0, which the loader
+ * relocates as any other address) */
+	.data
+	.weak	_stksize
+	.align 2
+_stksize: .word 0
 
 	.bss
 	.global _app
