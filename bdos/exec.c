@@ -2,18 +2,17 @@
  * ending processes is gemdos/proc.c's.
  *
  * The file is Atari's: a header of 28 bytes, big-endian, then text, data, symbols, and the list of the longs that the
- * program's address is added to. A native program's magic is 0x6086 (0x6064 for x32), its longs are little-endian and
- * may be at odd addresses. In place of a 68000 program (0x601A) the kernel's 68k runner is loaded, in place of a DOS
+ * program's address is added to. A native program's magic is 0x6086 (0x6064 for x32, 0x60AA for 32-bit ARM), its
+ * longs are little-endian and may be at odd addresses. In place of a 68000 program (0x601A) the kernel's 68k runner is loaded, in place of a DOS
  * one ("MZ", or called .COM) the DOS runner, in place of a Windows one ("PE") the runner of win/; the file's path follows the environment, and is at p_runfile. */
 #include "fs.h"
 
 #ifdef __x86_64__
 #define MAGIC 0x6064
-#elif defined(__i386__)
-#define MAGIC 0x6086
+#elif defined(__arm__)
+#define MAGIC 0x60AA                    /* 32-bit ARM, gem4pi's */
 #else
-#define MAGIC 0
-#define NO_NATIVE                       /* no native programs yet (gem4pi: its step 3): every file is refused */
+#define MAGIC 0x6086
 #endif
 
 PD *run, *pdtab[NUMPDS];
@@ -218,9 +217,6 @@ static long loadprg(const char *path, const char *tail, const char *env)
 		runfile = path;
 		n = get(h, sizeof h);
 	}
-#ifdef NO_NATIVE
-	n = 0;
-#endif
 	if (n != 28 || h[0] != MAGIC >> 8 || h[1] != (MAGIC & 255))
 		return undo(EPLFMT);
 	ulong tlen = be32(h + 2), dlen = be32(h + 6), blen = be32(h + 10), slen = be32(h + 14);

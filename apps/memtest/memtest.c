@@ -14,6 +14,19 @@
 #define MX_SUPER    0x30
 #define MX_READABLE 0x40
 
+/* The instructions of the checks. 32-bit ARM (gem4pi): user mode is "ring
+ * 3", a system register is privileged (cpsid is only ignored there), and a
+ * division by 0 gives 0, no fault. */
+#if defined(__arm__)
+#define PRIVILEGED()  __asm__ volatile("mrc p15, 0, r0, c1, c0, 0" : : : "r0")
+#define INVALID()     __asm__ volatile("udf #0")
+#define INTS_OFF_ON() __asm__ volatile("cpsid i\n\tcpsie i")
+#else
+#define PRIVILEGED()  __asm__ volatile("cli")
+#define INVALID()     __asm__ volatile("ud2")
+#define INTS_OFF_ON() __asm__ volatile("cli\n\tsti")
+#endif
+
 static int fails, oks;
 
 static void check(int ok, const char *what, long got)
@@ -27,9 +40,15 @@ static void check(int ok, const char *what, long got)
 
 static long ring(void)
 {
+#if defined(__arm__)
+	unsigned long psr;
+	__asm__ volatile("mrs %0, cpsr" : "=r"(psr));
+	return (psr & 0x1F) == 0x10 ? 3 : 0;
+#else
 	unsigned long cs;
 	__asm__ volatile("mov %%cs, %0" : "=r"(cs));
 	return (long)(cs & 3);
+#endif
 }
 
 /* Pexec 0 a copy with one argument: its exit code, a signal's << 8. */
@@ -84,16 +103,18 @@ static int c_probe(const char *arg)
 static int c_fault(const char *what)
 {
 	if (!strcmp(what, "cli"))
-		__asm__ volatile("cli");
+		PRIVILEGED();
 	else if (!strcmp(what, "ud2"))
-		__asm__ volatile("ud2");
+		INVALID();
+#if !defined(__arm__)
 	else if (!strcmp(what, "div"))
 		__asm__ volatile("xor %%ecx, %%ecx\n\tdiv %%ecx" : : : "eax", "ecx", "edx");
+#endif
 	else if (!strcmp(what, "back")) {       /* Super and back: ring 3 again */
 		long ssp = Super(0L);
-		__asm__ volatile("cli\n\tsti");
+		INTS_OFF_ON();
 		Super(ssp);
-		__asm__ volatile("cli");
+		PRIVILEGED();
 	} else
 		return 2;
 	return 1;
@@ -116,7 +137,7 @@ int main(int argc, char **argv)
 	long ssp = Super(0L);
 	long r = ring();
 	long mode = Super(1L);
-	__asm__ volatile("cli\n\tsti");         /* allowed now */
+	INTS_OFF_ON();                          /* allowed now */
 	Super(ssp);
 	check(r == 0, "Super(0L) goes on in ring 0", r);
 	check(mode == -1, "Super(1L) there: supervisor mode", mode);
@@ -127,8 +148,10 @@ int main(int argc, char **argv)
 	check(r == 0x0700, "a privileged instruction ends it with SIGPRIV", r);
 	r = child("ud2");
 	check(r == 0x0400, "an invalid instruction: SIGILL", r);
+#if !defined(__arm__)
 	r = child("div");
 	check(r == 0x0800, "a division by 0: SIGFPE", r);
+#endif
 	r = child("back");
 	check(r == 0x0700, "after Super and back it is in ring 3 again", r);
 	check(ring() == 3, "and so is this one", ring());

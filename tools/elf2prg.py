@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""elf2prg.py IN.elf OUT.PRG -- an i386 or x32 ELF linked at 0 (apps/prg.ld,
---emit-relocs) becomes a GEMDOS program for gem4x86.
+"""elf2prg.py IN.elf OUT.PRG -- an i386, x32 or 32-bit ARM ELF linked at 0 (apps/prg.ld,
+--emit-relocs) becomes a GEMDOS program for gem4x86 (ARM: for gem4pi).
 
 The format is Atari's: a 28-byte big-endian header, text, data, (no symbols), then
 the fixup list: the first fixup offset as a big-endian long, then one byte per
@@ -8,15 +8,19 @@ further fixup giving the distance to it (1 = move on 254 bytes without a fixup,
 0 = end). Each fixup adds the load address to the 32-bit (x86, little-endian)
 long there. Two differences from the 68000 format, both read by GEMDOS's
 TOS_X86 build: the magic is 0x6086 (0x6064 for x32, the long-mode build, so
-neither kernel runs the other's programs), and distances may be odd.
+neither kernel runs the other's programs; 0x60AA for 32-bit ARM, gem4pi's), and
+distances may be odd. ARM programs are compiled with -mno-movt, so that every
+absolute address is a long in the code (R_ARM_ABS32).
 """
 import struct
 import sys
 
-P_MAGIC_I386, P_MAGIC_X32 = 0x6086, 0x6064
-EM_386, EM_X86_64 = 3, 62
+P_MAGIC_I386, P_MAGIC_X32, P_MAGIC_ARM = 0x6086, 0x6064, 0x60AA
+EM_386, EM_ARM, EM_X86_64 = 3, 40, 62
 R_386_NONE, R_386_32, R_386_PC32, R_386_PLT32 = 0, 1, 2, 4
 R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PLT32, R_X86_64_32, R_X86_64_32S = 0, 2, 4, 10, 11
+R_ARM_NONE, R_ARM_ABS32, R_ARM_REL32, R_ARM_CALL, R_ARM_JUMP24, R_ARM_TARGET1, R_ARM_V4BX, R_ARM_PREL31 = \
+    0, 2, 3, 28, 29, 38, 40, 42
 SHT_PROGBITS, SHT_NOBITS, SHT_REL, SHT_RELA = 1, 8, 9, 4
 SHF_ALLOC = 2
 
@@ -37,9 +41,10 @@ def main():
         die("not a 32-bit little-endian ELF")
     (e_type, e_machine, _, e_entry, _, e_shoff, _, _, _, _, e_shentsize, e_shnum,
      e_shstrndx) = struct.unpack_from("<HHIIIIIHHHHHH", elf, 16)
-    if e_machine not in (EM_386, EM_X86_64):
-        die("not i386 or x32")
+    if e_machine not in (EM_386, EM_X86_64, EM_ARM):
+        die("not i386, x32 or ARM")
     x32 = e_machine == EM_X86_64
+    arm = e_machine == EM_ARM
     if e_entry != 0:
         die(f"entry point is {e_entry:#x}; _start must be at 0 (apps/prg.ld)")
 
@@ -78,13 +83,16 @@ def main():
 
     # Fixups from the relocations --emit-relocs kept.
     fixups = []
-    # i386 has REL, x32 RELA (the addend is already in the linked bytes).
+    # i386 and ARM have REL, x32 RELA (the addend is already in the linked bytes).
     want, size = (SHT_RELA, 12) if x32 else (SHT_REL, 8)
     skip = (R_X86_64_PC32, R_X86_64_PLT32, R_X86_64_NONE) if x32 else (R_386_PC32, R_386_PLT32, R_386_NONE)
     absolute = (R_X86_64_32, R_X86_64_32S) if x32 else (R_386_32,)
+    if arm:
+        skip = (R_ARM_NONE, R_ARM_REL32, R_ARM_CALL, R_ARM_JUMP24, R_ARM_V4BX, R_ARM_PREL31)
+        absolute = (R_ARM_ABS32, R_ARM_TARGET1)
     for s in secs:
         if s[1] in (SHT_REL, SHT_RELA) and s[1] != want:
-            die("REL relocations in an x32 ELF, or RELA in an i386 one")
+            die("REL relocations in an x32 ELF, or RELA in an i386 or ARM one")
         if s[1] != want:
             continue
         target = secs[s[7]]
@@ -96,7 +104,8 @@ def main():
             if rtype in skip:
                 continue
             if rtype not in absolute:
-                die(f"relocation type {rtype} at {r_offset:#x} in {name(target)} (compile with -fno-pic)")
+                die(f"relocation type {rtype} at {r_offset:#x} in {name(target)} (compile with -fno-pic"
+                    f"{', -mno-movt and -marm' if arm else ''})")
             if r_offset + 4 > len(image):
                 die(f"fixup at {r_offset:#x} is outside text and data")
             fixups.append(r_offset)
@@ -118,7 +127,8 @@ def main():
     else:
         rel += struct.pack(">I", 0)
 
-    hdr = struct.pack(">HIIIIIIH", P_MAGIC_X32 if x32 else P_MAGIC_I386, tsize, dsize, bsize, 0, 0, flags, 0)
+    magic = P_MAGIC_X32 if x32 else P_MAGIC_ARM if arm else P_MAGIC_I386
+    hdr = struct.pack(">HIIIIIIH", magic, tsize, dsize, bsize, 0, 0, flags, 0)
     assert len(hdr) == 28
     with open(args[1], "wb") as f:
         f.write(hdr + image + rel)

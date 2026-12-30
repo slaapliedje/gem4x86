@@ -10,5 +10,5 @@ SECTIONS
 	PROVIDE(edata = .);
 	.bss    : { *(.bss .bss.*) *(COMMON) }
 	PROVIDE(end = .);
-	/DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
+	/DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) *(.ARM.exidx*) *(.ARM.extab*) }
 }

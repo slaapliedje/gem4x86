@@ -62,6 +62,27 @@ struct sigrec {
 	long pad;
 	unsigned long long ctx[C_N];    /* its context */
 };
+#elif defined(__arm__)
+/* gem4pi's arch/pi: the context a trap saves (start.S), 4 bytes a slot:
+ *   r0-r12 | sp lr | pc cpsr          sp and lr the caller's mode's */
+#define C_SP  13
+#define C_LR  14
+#define C_IP  15
+#define C_PSR 16
+#define C_N   17
+#define PSR_MODE 0x1FUL
+#define PSR_USER 0x10UL
+#define PSR_SVC  0x13UL
+#define PSR_I    0x80UL
+#define PSR_THUMB 0x0600FC20UL                  /* T and the IT bits: a handler starts in ARM state */
+extern void sigcall_user(void);                 /* gdgate.S, .utext */
+struct sigrec {
+	long prev;              /* the record before (p->sigframe) */
+	ulong mask;             /* the signal mask to go back to */
+	long r;                 /* the interrupted call's return value */
+	long pad;
+	ulong ctx[C_N];         /* its context */
+};
 #endif
 
 extern char *gd_kbase, *gd_ktop;                /* gate.S: the running process's kernel stack */
@@ -298,13 +319,29 @@ NOASAN static void proc_first(void)
 	arch_irq_restore(0x200);                /* sched switched here with them off */
 	proc_enter((long)sp, (long)pd->p_tbase, (long)pd);
 }
+#elif defined(__arm__)
+/* The program starts as the call _start(pd), pd in r0, returning (lr) to
+ * prg_exit: on an 8-byte aligned stack. */
+static void proc_first(void)
+{
+	PD *pd = curproc->pd;
+	ulong sp = (ulong)pd->p_hitpa & ~7UL;
+	pd->p_areg[7-3] = sp;
+	curproc->kdepth = 0;
+	if (curproc->user) {                    /* a program: user mode */
+		mp_sync();
+		proc_enter_user((long)sp, (long)pd->p_tbase, (long)pd);   /* turns interrupts on */
+	}
+	arch_irq_restore(0x200);                /* sched switched here with them off */
+	proc_enter((long)sp, (long)pd->p_tbase, (long)pd);
+}
 #else
 NOASAN static void proc_first(void)
 {
 	PD *pd = curproc->pd;
 	long *sp = (long *)pd->p_hitpa;
 	*--sp = (long)pd;                       /* _start(PD *bp) */
-#if !defined(HOSTED) && defined(__i386__)        /* ring 3 on the PC; elsewhere every process is supervisor, as hosted */
+#ifndef HOSTED
 	if (curproc->user) {                    /* a program: ring 3 */
 		*--sp = (long)prg_exit_user;
 		pd->p_areg[7-3] = (ulong)sp;
@@ -326,10 +363,6 @@ static long spawn(PD *pd, int own)
 {
 	struct proc *p;
 	int i;
-#if !defined(__i386__) && !defined(__x86_64__)
-	(void)pd; (void)own;
-	return EPLFMT;                          /* no processes yet on this processor (gem4pi: step 3) */
-#endif
 	for (p = &procs[1]; p < &procs[NPROC]; p++)
 		if (p->state == P_FREE)
 			break;
@@ -373,6 +406,12 @@ static long spawn(PD *pd, int own)
 	*--k = 0x2;                             /* rflags: interrupts off until proc_enter */
 	for (i = 0; i < 6; i++)
 		*--k = 0;                       /* rbp rbx r12 r13 r14 r15 */
+#elif defined(__arm__)
+	ulong *k = (ulong *)(p->kstack + KSTACK);
+	*--k = (ulong)proc_first;               /* proc_switch's lr */
+	for (i = 0; i < 8; i++)
+		*--k = 0;                       /* r4-r11 */
+	*--k = PSR_I | 0x40 | PSR_SVC;          /* cpsr: interrupts off until proc_enter */
 #else
 	long *k = (long *)(p->kstack + KSTACK);
 	*--k = 0;                               /* proc_first's return address: never used */
@@ -832,9 +871,38 @@ long proc_ret(long r)
 			arch_irq_restore(s);
 			return r;
 		}
+#elif defined(__arm__)
+		/* As in long mode: the handler runs on the caller's stack,
+		 * below 128 bytes it may use, called by sigcall_user with the
+		 * record above it:
+		 *   rec:  struct sigrec            (16-byte aligned)
+		 *   -8:   handler  -4: sig         what sigcall_user takes */
+		{
+			ulong *ctx = *(ulong **)((char *)run + PD_CTX);
+			ulong usp = ctx[C_SP] - 128;
+			struct sigrec *rec = (struct sigrec *)((usp - sizeof(struct sigrec)) & ~15UL);
+			ulong *call = (ulong *)rec - 2;
+			rec->prev = (long)p->sigframe;
+			rec->mask = p->has_savemask ? p->savemask : p->sigmask;
+			rec->r = r;
+			rec->pad = 0;
+			for (int i = 0; i < C_N; i++)
+				rec->ctx[i] = ctx[i];
+			call[0] = h;
+			call[1] = (ulong)sig;
+			ctx[C_IP] = (ulong)sigcall_user;
+			ctx[C_SP] = (ulong)call;
+			ctx[C_PSR] &= ~PSR_THUMB;
+			s = arch_irq_save();
+			p->sigframe = (long *)rec;
+			p->sigmask = rec->mask | SIGBIT(sig);
+			p->has_savemask = 0;
+			arch_irq_restore(s);
+			return r;
+		}
 #else
 		long *ctx = *(long **)((char *)run + PD_CTX);
-#if !defined(HOSTED) && defined(__i386__)        /* ring 3 on the PC; elsewhere every process is supervisor, as hosted */
+#ifndef HOSTED
 		if (ctx[5] & 3) {
 			/* Ring 3: the call's context is on the trap stack and the
 			 * handler runs on the program's stack, which gets the
@@ -914,10 +982,30 @@ static long psigreturn(void)
 		p->sigframe = (long *)rec->prev;
 		arch_irq_restore(s);
 	}
+#elif defined(__arm__)
+	struct sigrec *rec = (struct sigrec *)p->sigframe;
+	if (rec) {
+		/* From sigtramp_user (its sp at the record): the interrupted
+		 * call returns from here, with its own context and value, in
+		 * the mode it was called from. What comes back from the stack
+		 * may not change that mode, nor the interrupt mask. */
+		ulong *ctx = *(ulong **)((char *)run + PD_CTX);
+		if (ctx[C_SP] == (ulong)rec) {
+			ulong keep = ctx[C_PSR] & (PSR_MODE | PSR_I | 0x40);
+			for (int i = 0; i < C_N; i++)
+				ctx[i] = rec->ctx[i];
+			ctx[C_PSR] = (ctx[C_PSR] & ~(PSR_MODE | PSR_I | 0x40)) | keep;
+			r = rec->r;
+		}
+		unsigned long s = arch_irq_save();
+		p->sigmask = rec->mask & ~UNMASKABLE;
+		p->sigframe = (long *)rec->prev;
+		arch_irq_restore(s);
+	}
 #else
 	long *rec = p->sigframe;
 	if (rec) {
-#if !defined(HOSTED) && defined(__i386__)        /* ring 3 on the PC; elsewhere every process is supervisor, as hosted */
+#ifndef HOSTED
 		/* From sigtramp_user (the record right above its arguments): the
 		 * interrupted call returns from here, with its own context and
 		 * value. What comes back from the program's stack may only make
@@ -1022,9 +1110,25 @@ long proc_super(long arg)
 	ctx[C_SS] = 0x23;
 	ctx[C_FL] = (ctx[C_FL] & ~0x3000ULL) | 0x200;  /* IOPL 0 */
 	return 0;
+#elif defined(__arm__)
+	/* The mode is the context's: the program goes on in supervisor mode
+	 * on the same stack (arch/pi gives it sp and lr back), or in user
+	 * mode again, with interrupts on. */
+	ulong *ctx = *(ulong **)((char *)run + PD_CTX);
+	int user = (ctx[C_PSR] & PSR_MODE) == PSR_USER;
+	if (arg == 1)
+		return user ? 0 : -1;
+	if (user) {
+		ctx[C_PSR] = (ctx[C_PSR] & ~PSR_MODE) | PSR_SVC;
+		return (long)ctx[C_SP];
+	}
+	if (!curproc->user)
+		return 0;
+	ctx[C_PSR] = (ctx[C_PSR] & ~(PSR_MODE | PSR_I)) | PSR_USER;
+	return 0;
 #else
 	long *ctx = *(long **)((char *)run + PD_CTX);
-#if !defined(HOSTED) && defined(__i386__)        /* ring 3 on the PC; elsewhere every process is supervisor, as hosted */
+#ifndef HOSTED
 	int ring3 = (ctx[5] & 3) != 0;
 	if (arg == 1)
 		return ring3 ? 0 : -1;
