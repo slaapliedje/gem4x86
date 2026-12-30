@@ -61,7 +61,12 @@ static double fpu_work(double x, long n)
 
 static void round_toward_zero(void)
 {
-#ifdef __x86_64__
+#if defined(__arm__)
+	unsigned int fpscr;                     /* FPSCR: RMode (bits 23-22) 3 = toward zero */
+	__asm__ volatile("vmrs %0, fpscr" : "=r"(fpscr));
+	fpscr |= 3u << 22;
+	__asm__ volatile("vmsr fpscr, %0" : : "r"(fpscr));
+#elif defined(__x86_64__)
 	unsigned int csr = 0x1F80 | 0x6000;     /* MXCSR: all masked, RC = toward zero */
 	__asm__ volatile("ldmxcsr %0" : : "m"(csr));
 #else
@@ -200,7 +205,11 @@ int main(int argc, char **argv)
 	long mint = 0, mch = 0;
 	int c1 = Getcookie(C_MiNT, &mint), c2 = Getcookie(C__MCH, &mch);
 	snprintf(buf, sizeof buf, "_MCH %lx, MiNT %s %lx", mch, c1 == C_FOUND ? "found" : "not found", mint);
-	check(c2 == C_FOUND && mch == 0x00080000L, "Getcookie", buf);
+#ifdef __arm__
+	check(c2 == C_FOUND && mch == 0x00090000L, "Getcookie", buf);     /* MCH_PI */
+#else
+	check(c2 == C_FOUND && mch == 0x00080000L, "Getcookie", buf);     /* MCH_PC */
+#endif
 
 	/* Whole sectors read into an odd address: GEMDOS hands the caller's
 	 * buffer to the disk driver as it is (SCRATCH.BIN is 4 KB of zeros
@@ -216,9 +225,13 @@ int main(int argc, char **argv)
 
 	/* Low memory as on the Atari: the same cookie jar Ssystem reports, the
 	 * boot drive C:, and a 200 Hz counter that moves */
+#if defined(__arm__)
+	if (0) {                                /* ARM has no hosted kernel */
+#else
 	unsigned short cs;
 	__asm__("mov %%cs, %0" : "=r"(cs));
 	if ((cs & 3) == 3 && Super(1L) == -1) {
+#endif
 		/* hosted: a Linux process, which has no address 0x400 */
 	} else {
 		Supexec(read_lowmem);
