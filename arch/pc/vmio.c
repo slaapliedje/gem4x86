@@ -18,52 +18,17 @@ void pc_keys_up(void);                  /* pc.c: forget what is held down */
 
 extern const struct { ULONG fb[5]; UBYTE font[9728]; } vesa_fb;         /* vesablob.S */
 
-static int owner = -1;
 #ifndef __x86_64__
 static bool keep_gus;
 #endif
+static bool keep_keys;
+bool raw_key(UBYTE code, bool e0, bool released);      /* kernel/rawin.c: the keyboard and mouse as they come */
+void raw_input_ended(int pid);
+LONG raw_input(ULONG op, ULONG at);
 #ifndef __x86_64__
 static int vga_owner = -1;              /* has the graphics card */
 #endif
-static UBYTE keys[128];
-static volatile int head, tail;
-static LONG dx, dy, buttons;
-
-bool raw_key(UBYTE code, bool e0, bool released);
-static bool guard;                      /* its owner wants us to watch for Ctrl, Alt and Del (X_VMINPUT 4) */
 bool scr_end(void);
-bool raw_key(UBYTE code, bool e0, bool released)        /* true: taken */
-{
-	static UBYTE mods;                      /* 1 Ctrl, 2 Alt */
-	UBYTE m = code == 0x1D ? 1 : code == 0x38 ? 2 : 0;
-	mods = (UBYTE)(released ? mods & ~m : mods | m);
-	if (owner < 0)
-		return false;
-	if (guard && mods == 3 && code == 0x53 && !released && scr_end())
-		return true;
-	if (((head - tail) & 127) < 124) {
-		if (e0) {
-			keys[head] = 0xE0;
-			head = (head + 1) & 127;
-		}
-		keys[head] = (UBYTE)(code | (released ? 0x80 : 0));
-		head = (head + 1) & 127;
-	}
-	return true;
-}
-
-static int pressed;
-bool raw_mouse(int b, int x, int y);
-bool raw_mouse(int b, int x, int y)                     /* b as the IKBD's: 2 left, 1 right */
-{
-	if (owner < 0)
-		return false;
-	dx += x;
-	dy += y;
-	buttons = (b >> 1 & 1) | (b & 1) << 1;
-	pressed |= buttons;
-	return true;
-}
 
 #ifndef __x86_64__
 extern UBYTE vesa_low[1536];
@@ -113,10 +78,8 @@ void raw_ended(int pid)
 	if (lent == pid + 1)
 		lend_back();
 	kbd_client(pid, false);
-	if (owner == pid) {
-		owner = -1;
-		pc_keys_up();
-	}
+	if (!keep_keys)
+		raw_input_ended(pid);
 }
 
 /* ---- X_SCREEN: the drawing engine for XGEM (tos/fb.h). Kernel code is never
@@ -420,13 +383,10 @@ bool vmio_xbios(const LONG *a, LONG *r)
 			*r = vga_owner == x86_curpid();
 			break;
 		case 2: {
-			int o = owner;                  /* keeps the keyboard */
 			if (vga_owner == x86_curpid()) {
-				owner = -1;
-				keep_gus = true;
+				keep_gus = keep_keys = true;    /* it keeps those */
 				raw_ended(vga_owner);
-				keep_gus = false;
-				owner = o;
+				keep_gus = keep_keys = false;
 			}
 			break;
 		}
@@ -491,56 +451,12 @@ bool vmio_xbios(const LONG *a, LONG *r)
 		o[4] = fb.bpp;
 		*r = fb.base != NULL;
 		return true;
-	case X_VMINPUT: {
-		ULONG s = arch_irq_save();
-		int me = x86_curpid();
-		switch (at) {
-		case 0:
-			raw_ended(me);
-			break;
-		case 1:
-			if (owner < 0) {
-				pc_keys_up();
-				owner = me;
-				guard = false;
-				head = tail = 0;
-				dx = dy = buttons = 0;
-			}
-			*r = owner == me;
-			break;
-		case 4:
-			if (owner == me)
-				guard = true;
-			*r = owner == me;
-			break;
-		case 5:
-			if (at2 >= sv.membot && at2 <= sv.phystop - 16) {
-				kbd_down(me, (ULONG *)(uintptr_t)at2);
-				*r = 1;
-			}
-			break;
-		case 2:
-			*r = -1;
-			if (owner == me && head != tail) {
-				*r = keys[tail];
-				tail = (tail + 1) & 127;
-			}
-			break;
-		case 3:
-			if (owner == me && at2 >= sv.membot && at2 <= sv.phystop - 12) {
-				LONG *m = (LONG *)(uintptr_t)at2;
-				m[0] = dx;
-				m[1] = dy;
-				m[2] = buttons | pressed;       /* also one that was over before anybody asked */
-				pressed = 0;
-				dx = dy = 0;
-				*r = 1;
-			}
-			break;
-		}
-		arch_irq_restore(s);
+	case X_VMINPUT:
+		if (at == 0)
+			raw_ended(x86_curpid());
+		else
+			*r = raw_input(at, at2);
 		return true;
-	}
 	}
 	return false;
 }
