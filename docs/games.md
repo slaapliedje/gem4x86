@@ -67,7 +67,7 @@ starts such a game:
 - **Host, Internet** makes an invitation of 24 letters. The others type it in after **Join**. What is sent is encrypted, and nobody
   gets in without the invitation. The host's router has to open a port; most do that when asked, else the launcher says so.
 
-*Between two emulated PCs this works. Between two real homes it hasn't been tried yet.*
+*Tried: a real PC as the host, and a second one that came in from the internet. Between two real homes it hasn't been tried yet.*
 
 ## Atari ST and Windows games
 
