@@ -21,6 +21,7 @@ a game that wants a Pentium 4. What doesn't suit it is hidden, but can be shown,
 | Ctrl-D | only those that are here |
 | Ctrl-O | by year or by name |
 | Ctrl-F | the folder for the games |
+| Ctrl-Q | quit; the switches stay as they are for the next time |
 | Tab | fetch the list again, or sign out |
 
 The key to your library is in `GOG.KEY` beside the launcher. Whoever has that file can fetch your games: don't pass it on.
@@ -40,8 +41,9 @@ The next start uses the same speed again.
 
 ## DOS games: the joystick
 
-Joysticks on the **game port** work: ordinary ones, and Microsoft's digital SideWinders. (USB joysticks don't yet.) The control
-panel's **Joystick** module shows what the stick does, and calibrates it.
+Joysticks on the **game port** work: ordinary ones, and Microsoft's digital SideWinders. The control panel's **Joystick** module shows
+what the stick does, and calibrates it. **USB** joysticks and game pads, wired Xbox 360 pads among them, have a driver too, which has only
+been tried in emulators so far.
 
 DOS games know four buttons at most, and no hat. So on a digital stick the rest types keys:
 

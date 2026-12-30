@@ -43,7 +43,7 @@ What we have tried, and what does not run: [docs/programs.md](docs/programs.md),
 
 **The quick way:** the disk image from the [releases](https://github.com/slaapliedje/gem4x86/releases). In QEMU:
 
-    qemu-system-i386 -m 64 -rtc base=localtime -drive file=gem4x86-0.3.1.img,format=raw,if=ide \
+    qemu-system-i386 -m 64 -rtc base=localtime -drive file=gem4x86-0.4.img,format=raw,if=ide \
         -device intel-hda -device hda-output -netdev user,id=n -device rtl8139,netdev=n
 
 On a real PC: [docs/install.md](docs/install.md).
