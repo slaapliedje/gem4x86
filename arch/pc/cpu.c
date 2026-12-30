@@ -324,6 +324,16 @@ static void piece_go(ULONG n)
 	gone += 3;                              /* what that took */
 }
 
+/* Whole ticks at once: before the interrupts are off for long. Interrupts are off. */
+void pit_whole(void);
+void pit_whole(void)
+{
+	if (!piece)
+		return;
+	piece = 0;
+	pit_init(200);
+}
+
 void pit_pieces(bool on);
 void pit_pieces(bool on) { pieces = on; }       /* from the next tick on */
 bool pit_cut(void);
@@ -353,8 +363,13 @@ static bool pit_fired(void)             /* the interrupt: was it a tick? */
 		return true;
 	}
 	ULONG v = count0();
+	if (v && v <= 5966) {                   /* from the piece before, and this one still counts? Or was the interrupt kept waiting */
+		outb(0x43, 0xE2);               /* so long that the counter came round? Its output tells: high, it has fired. */
+		if (inb(0x40) & 0x80)           /* (Without a new piece there would never be another tick.) */
+			v = 0;
+	}
 	if (v && v <= 5966)
-		return false;                   /* from the piece before: this one still counts */
+		return false;
 	gone += piece + (-v & 0xFFFF);
 	bool tick = gone >= 5966;
 	if (tick)

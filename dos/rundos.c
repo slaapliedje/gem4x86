@@ -30,7 +30,6 @@ struct vm86 cpu __attribute__((aligned(16)));
 u8 *mem;
 u32 bios10;
 int in_bios;
-int bios_hurry;                         /* the program is ending: nothing may take for ever */
 static int bios_back;
 static u32 irqs;                        /* raised, not taken yet */
 
@@ -357,7 +356,7 @@ void call_bios(u32 ax, u32 bx, u32 cx, u32 dx)
 	rpush(STUBS + 4 * 0xF2);
 	cpu.cs = bios10 >> 16;
 	cpu.eip = bios10 & 0xFFFF;
-	for (u32 t = hz200(); !bios_back && !(bios_hurry && hz200() - t > 400);)
+	while (!bios_back)
 		step();
 	keep.vga = cpu.vga;
 	cpu = keep;

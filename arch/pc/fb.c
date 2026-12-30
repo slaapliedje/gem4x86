@@ -141,6 +141,7 @@ static void copy(void *to, const void *from, ULONG n)   /* memcpy, but NULL is a
 	__asm__ volatile("rep movsb" : "+D"(to), "+S"(from), "+c"(n) : : "memory");
 }
 
+void pit_whole(void);                   /* cpu.c */
 static void rerun(void)                 /* the card's BIOS once more; interrupts stay off meanwhile */
 {
 	static UBYTE keep[1536];
@@ -148,6 +149,7 @@ static void rerun(void)                 /* the card's BIOS once more; interrupts
 	UBYTE m1 = inb(0x21), m2 = inb(0xA1);
 	outb(0x21, 0xFF);
 	outb(0xA1, 0xFF);
+	pit_whole();                            /* the speed limiter's pieces: this takes a tenth of a second on some cards */
 	copy(keep, 0, sizeof keep);             /* address 0 is what is meant */
 	copy(0, vesa_low, sizeof keep);
 	vesa_rerun();

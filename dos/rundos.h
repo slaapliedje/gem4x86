@@ -139,7 +139,6 @@ int snd_in(u32 p, u32 *v);
 int snd_out(u32 p, u32 v);
 void snd_speaker(int port61, u32 divisor);
 void snd_beep(int hz);
-extern int bios_hurry;
 void opl_init(u32 rate);
 void opl_write(u32 r, u32 x);
 void opl_sample(int *left, int *right);
