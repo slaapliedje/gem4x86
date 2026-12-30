@@ -1,4 +1,4 @@
-/* USB keyboards, mice and disks, directly on the PC or behind hubs.
+/* USB keyboards, mice, joysticks and disks, directly on the PC or behind hubs.
  *
  * At start-up the controllers are taken over from the PC's BIOS, whose own
  * driver may have made these devices look like PS/2 ones until then, and the
@@ -7,7 +7,8 @@
  * seen until the next start. Boot word "nousb": hands off, the BIOS goes on.
  *
  * Devices are used in their boot protocol: fixed reports, no descriptors to
- * interpret. Every keyboard and mouse a PC's BIOS can use has it. */
+ * interpret. Every keyboard and mouse a PC's BIOS can use has it. Joysticks
+ * and pads have none: gamepad.c reads their report descriptor. */
 #include <tos/bios.h>
 #include <tos/arch.h>
 #include <tos/panic.h>
@@ -224,7 +225,7 @@ static void setup(struct usbdev *d)
 	void (*done)(struct usbin *, int) = NULL;
 	int intf = 0;
 	bool disk = false, used = false;
-	int kind = dd[4];
+	int kind = dd[4], pad = 0;              /* pad: a HID interface that may be a stick (its report descriptor's size), or -1 */
 	const UBYTE *in = NULL, *out = NULL;
 	for (int i = 0; i + 1 < n && c[i] >= 2; i += c[i]) {
 		const UBYTE *p = c + i;
@@ -235,9 +236,17 @@ static void setup(struct usbdev *d)
 			if (!kind)
 				kind = p[5];
 			done = p[3] || p[5] != 3 || p[6] != 1 ? NULL : p[7] == 1 ? keyboard : p[7] == 2 ? mouse : NULL;
+			/* not a boot keyboard or mouse: a joystick, perhaps (gamepad.c); an Xbox 360 pad is not HID */
+			pad = !p[3] && !done && p[5] == 3 ? 1 : !p[3] && p[5] == 0xFF && p[6] == 0x5D && p[7] == 1 ? -1 : 0;
 			/* a disk: SCSI commands, bulk-only; the first of its settings has it */
 			disk = !p[3] && p[5] == 8 && (p[6] == 6 || p[6] == 5 || p[6] == 2) && p[7] == 0x50;
 			in = out = NULL;
+		} else if (p[1] == 0x21 && p[0] >= 9 && pad > 0 && p[6] == 0x22) {
+			pad = p[7] | p[8] << 8;
+		} else if (p[1] == 5 && p[0] >= 7 && pad && (p[2] & 0x80) && (p[3] & 3) == 3) {
+			if (pad != 1 && gamepad_start(d, intf, pad) && start_input(d, p, gamepad_in, 0))
+				used = true;
+			pad = 0;
 		} else if (p[1] == 5 && p[0] >= 7 && disk && (p[3] & 3) == 2) {
 			if (p[2] & 0x80)
 				in = p;

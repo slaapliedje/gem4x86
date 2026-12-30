@@ -78,6 +78,10 @@ bool trackpad_known(UWORD vendor, UWORD product);       /* trackpad.c */
 int trackpad_start(struct usbdev *d);
 void trackpad_in(struct usbin *x, int len);
 void trackpad_mouse(struct usbin *x, int len);
+bool gamepad_start(struct usbdev *d, int intf, int size);    /* gamepad.c: size of the report descriptor, -1 an Xbox 360 pad */
+void gamepad_in(struct usbin *x, int len);
+struct joy;
+bool usb_joy(struct joy *j);            /* X_JOY */
 int usb_request(struct usbdev *d, UBYTE type, UBYTE req, UWORD value, UWORD index, void *data, int len);
 void usb_storage(struct usbdev *d, int intf, const UBYTE *ep_in, const UBYTE *ep_out);
 void usb_disks(void);                   /* storage.c: registers what was found */

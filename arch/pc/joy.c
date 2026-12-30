@@ -15,6 +15,7 @@
 
 #define JOY 0x201
 bool joy_get(struct joy *j);
+bool usb_joy(struct joy *j);
 
 static struct joy now;
 static LONG middle[4];
@@ -188,6 +189,8 @@ bool joy_get(struct joy *j)
 			now.type = 0;
 		}
 	}
+	if (!now.type && usb_joy(j))            /* none at the game port: a USB one, perhaps (usb/gamepad.c) */
+		return true;
 	LONG size = j->size;
 	*j = now;
 	j->size = size;
