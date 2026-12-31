@@ -337,6 +337,7 @@ struct piece {
 	br_md5_context in, out;
 	long n, told, *done, kb;        /* kb: of everything */
 	long all;                       /* bytes of this part (the older kind) */
+	int extra;                      /* only for GOG's own installer */
 	int bad;                        /* 1: the disk, 2: not what it should be, 3: stopped */
 	int (*tell)(long, long, const char *);
 	const char *what;
@@ -385,6 +386,7 @@ static int is_md5(br_md5_context *c, const char *s)
 
 static int hex32(const char *s) { return strlen(s) == 32 && strspn(s, "0123456789abcdefABCDEF") == 32; }
 
+static int gone;                         /* the last piece that failed isn't at GOG any more */
 static int piece(const char *id, const char *chunk, struct piece *p, long at)   /* to the file, from there on */
 {
 	static struct fetch_result res;
@@ -394,6 +396,7 @@ static int piece(const char *id, const char *chunk, struct piece *p, long at)   
 	struct fetch_opts o;
 	if (!js_text(js_get(chunk, "compressedMd5"), packed, sizeof packed) || !hex32(packed) ||
 	    !js_text(js_get(chunk, "md5"), plain, sizeof plain) || !hex32(plain)) return fail("GOG's list of files is of a new kind");
+	gone = 0;
 	for (int time_ = 0; time_ < 4; time_++) {
 		int r;
 		if (links(id, NULL)) return -1;
@@ -422,6 +425,7 @@ static int piece(const char *id, const char *chunk, struct piece *p, long at)   
 			fail("What GOG sent is damaged");
 		} else if (!r) {
 			fail("GOG says: error %d", res.status);
+			gone = res.status == 404;
 			way.when = 0;           /* the address may be too old */
 		} else
 			fail("%s", p->bad == 2 ? "What GOG sent is damaged" : res.error);
@@ -491,6 +495,7 @@ static int one_file(const char *id, const char *item, const char *dir, struct pi
 		if (!r && p->tell(*p->done, p->kb, to)) r = fail("Stopped");
 	}
 	if (fclose(p->f) && !r) r = fail("The disk is full, or can't be written");
+	if (r && gone && p->extra) { remove(path); r = 0; }     /* something for GOG's installer, which GOG itself has lost */
 	return r;
 }
 
@@ -612,7 +617,7 @@ static int english(const char *depot)
 int gog_fetch(const struct game *g, const char *dir, int (*tell)(long, long, const char *))
 {
 	char u[URL_MAX], b[64], ver[120], f[260], *a, *m, *d[40];
-	int status, nd = 0, r = 0, fresh = 1, old;
+	int status, nd = 0, r = 0, fresh = 1, old, offline = -1;
 	const char *e, *i;
 	long all = 0, done = 0;
 	size_t l;
@@ -650,7 +655,7 @@ int gog_fetch(const struct game *g, const char *dir, int (*tell)(long, long, con
 	}
 	if (!old && !r && nd < 40 && js_text(js_get(js_get(js_start(m), "offlineDepot"), "manifest"), b, 40) && hex32(b)) {
 		snprintf(u, sizeof u, "https://cdn.gog.com/content-system/v2/meta/%.2s/%.2s/%s", b, b + 2, b);
-		if ((d[nd] = manifest(u)) != NULL) nd++;        /* what else its own installer has */
+		if ((d[nd] = manifest(u)) != NULL) offline = nd++;      /* what else its own installer has */
 	}
 	if (!old) js_text(js_get(js_start(m), "buildId"), b, sizeof b);
 	free(m);
@@ -673,6 +678,7 @@ int gog_fetch(const struct game *g, const char *dir, int (*tell)(long, long, con
 	memset(&p, 0, sizeof p);
 	p.done = &done; p.kb = all; p.tell = tell;
 	for (int n = 0; n < nd; n++) {
+		p.extra = n == offline;
 		for (i = js_first(js_get(js_get(js_start(d[n]), "depot"), old ? "files" : "items")); i && !r; i = js_next(i))
 			r = old ? old_file(g->id, b, i, dir, &p, fresh) : one_file(g->id, i, dir, &p, fresh);
 		free(d[n]);
