@@ -62,6 +62,7 @@ void net_wait(ULONG ticks);             /* 5 ms each */
 static inline void net_us(int us) { while (us-- > 0) (void)inb(0x61); }
 #else
 void net_us(int us);                    /* gem4pi: its own */
+struct netcard *arch_netcard(void);     /* gem4pi: a card of the machine's own (the Pi 4's GENET), or NULL */
 #endif
 
 static inline UWORD swap16(UWORD v) { return (UWORD)(v << 8 | v >> 8); }

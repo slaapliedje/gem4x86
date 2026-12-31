@@ -421,6 +421,7 @@ void net_init(void)
 		net_card = ne2k_probe(NULL);
 #else
 	(void)probes;
+	net_card = arch_netcard();
 #endif
 	if (!net_card)
 		net_card = usbnet_card();       /* usb/usbnet.c: found by usb_init, which comes first */
