@@ -17,6 +17,8 @@ its own programs, many Atari ST and DOS programs, and the first Windows programs
 *Speedball for the Atari ST on the same PC, at the ST's full speed. (Its name belongs to its owner, who has nothing
 to do with this project.)*
 
+**Video:** [two PCs, two looks, one game of Doom over the internet](https://youtu.be/k-NOuoODLBM) (a minute and a half)
+
 It is young: expect faults, and do not try it on a disk whose contents you need.
 
 ## What it does
