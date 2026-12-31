@@ -18,6 +18,7 @@ static UBYTE frames[RING][NF];
 static UWORD lens[RING];
 static ULONG head, tail, lost;
 static struct netcard card;
+static bool gone;                       /* unplugged: the card stays (net.c has it), quiet, its link down */
 
 static void came(struct usbin *x, int len)
 {
@@ -34,7 +35,7 @@ static void came(struct usbin *x, int len)
 
 static int recv(void *frame, int max)
 {
-	if (head == tail)
+	if (gone || head == tail)
 		return 0;
 	int n = lens[tail % RING];
 	if (n > max)
@@ -47,6 +48,8 @@ static int recv(void *frame, int max)
 static bool send(const void *frame, int len)
 {
 	UBYTE f[64];
+	if (gone)
+		return false;
 	if (len < 60) {                         /* the shortest Ethernet frame, without its checksum */
 		memset(f, 0, sizeof f);
 		memcpy(f, frame, (size_t)len);
@@ -55,6 +58,8 @@ static bool send(const void *frame, int len)
 	}
 	return dev->hc->output(&out, frame, len) > 0;
 }
+
+static bool link(void) { return !gone; }
 
 static void tell(void) { kprintf("usbnet: %lu frames came, %lu lost (no room)\n", head, lost); }
 
@@ -158,10 +163,20 @@ bool usbnet_start(struct usbdev *d, const UBYTE *c, int len, ULONG id)
 		return false;
 	}
 	card = (struct netcard){ .name = "USB (CDC Ethernet)", .mac = { card.mac[0], card.mac[1], card.mac[2], card.mac[3],
-	                         card.mac[4], card.mac[5] }, .send = send, .recv = recv, .room = 1, .tell = tell };
+	                         card.mac[4], card.mac[5] }, .send = send, .recv = recv, .link = link, .room = 1, .tell = tell };
 	kprintf("usbnet: %04lx:%04lx, CDC Ethernet, %02x:%02x:%02x:%02x:%02x:%02x, packets of %d and %d\n", id >> 16,
 	        id & 0xFFFF, card.mac[0], card.mac[1], card.mac[2], card.mac[3], card.mac[4], card.mac[5], in.mps, out.mps);
 	return true;
 }
 
 struct netcard *usbnet_card(void) { return dev ? &card : NULL; }
+
+void usbnet_gone(struct usbdev *d)       /* from usb.c's drop: not from an interrupt */
+{
+	if (d != dev || gone)
+		return;
+	gone = true;
+	if (d->hc->input_stop)
+		d->hc->input_stop(&in);
+	kprintf("usbnet: unplugged; the network is down until the system starts again\n");
+}

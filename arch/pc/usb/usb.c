@@ -293,6 +293,8 @@ static void drop(struct usbdev *d)
 		arch_irq_restore(f);
 	}
 	gamepad_gone(d);
+	usbnet_gone(d);
+	usbaudio_gone(d);
 	if (d->stays) {
 		d->gone = true;
 		return;
@@ -389,10 +391,8 @@ static bool setup(struct usbdev *d)               /* false: it didn't answer */
 		d->stays = true;
 		return true;
 	}
-	if (!running && usbaudio_start(d, c, n, id)) {  /* a sound card: usbaudio.c */
-		d->stays = true;
+	if (usbaudio_start(d, c, n, id))                /* a sound card: usbaudio.c; it may come again */
 		return true;
-	}
 	void (*done)(struct usbin *, int) = NULL;
 	int intf = 0;
 	bool disk = false, used = false;

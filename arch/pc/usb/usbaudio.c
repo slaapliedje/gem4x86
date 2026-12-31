@@ -2,8 +2,11 @@
  * has. Frames go out as they are, 16-bit stereo at 48 kHz, one packet a millisecond on an isochronous pipe
  * (usbhc.iso); the platform calls usbaudio_frame() each millisecond to send it. The ring kernel/sound.c writes
  * ahead in is ours, in plain memory; pos is the frame the next packet starts with. One card: the first one found.
+ * Unplugged, the ring goes on at the same pace into nothing, so that the mixer and programs waiting for their
+ * samples to end go on; one plugged in again plays it.
  * The streaming interface (class 1, 2) has the pipe in a setting other than 0, with a Type I format descriptor
  * saying how many channels, how many bytes each and which rates. */
+#include <tos/arch.h>
 #include <tos/bios.h>
 #include <tos/kprintf.h>
 #include <tos/kstring.h>
@@ -18,6 +21,7 @@ static struct usbbulk out;
 static WORD ring[2 * RING];
 static volatile ULONG at;               /* the next frame to go */
 static ULONG sent, missed;
+static bool started;                    /* kernel/sound.c has the card */
 
 static ULONG pos(void) { return at; }
 
@@ -34,8 +38,12 @@ static const struct sndcard card = { "USB", RATE, RING, pos, put, NULL };
 void usbaudio_frame(void)
 {
 	WORD pk[2 * PER_MS];
-	if (!dev)
+	if (!started)
 		return;
+	if (!dev) {                             /* none now: as if it played */
+		at = (at + PER_MS) & (RING - 1);
+		return;
+	}
 	ULONG a = at, k = RING - a;
 	if (k >= PER_MS)
 		memcpy(pk, ring + 2 * a, sizeof pk);
@@ -108,13 +116,25 @@ bool usbaudio_start(struct usbdev *d, const UBYTE *c, int len, ULONG id)
 		(void)usb_request(d, 0x22, 1, 0x0100, u.ep[2], f, 3);
 	}
 	out = (struct usbbulk){ .dev = d, .ep = u.ep[2], .mps = (UWORD)(u.ep[4] | u.ep[5] << 8) };
-	memset(ring, 0, sizeof ring);
-	at = 0;
+	if (!started)
+		memset(ring, 0, sizeof ring);
 	kprintf("usbaudio: %04lx:%04lx, interface %d setting %d, endpoint %d\n", id >> 16, id & 0xFFFF, u.intf, u.alt,
 	        u.ep[2] & 15);
 	dev = d;
-	snd_start(&card);
+	if (!started)
+		snd_start(&card);
+	started = true;
 	return true;
+}
+
+void usbaudio_gone(struct usbdev *d)    /* from usb.c's drop, before d is freed */
+{
+	if (d != dev)
+		return;
+	ULONG f = arch_irq_save();              /* usbaudio_frame, in the timer interrupt, sends no more to it */
+	dev = NULL;
+	arch_irq_restore(f);
+	kprintf("usbaudio: unplugged\n");
 }
 
 void usbaudio_tell(void) { kprintf("usbaudio: %lu packets sent, %lu missed\n", sent, missed); }

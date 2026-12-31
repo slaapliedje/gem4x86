@@ -118,9 +118,11 @@ bool usb_joy(struct joy *j);            /* X_JOY: the one that was chosen, or th
 bool usbnet_start(struct usbdev *d, const UBYTE *conf, int len, ULONG id);      /* usbnet.c: a network card? */
 struct netcard;
 struct netcard *usbnet_card(void);      /* the one found, or NULL */
+void usbnet_gone(struct usbdev *d);     /* d was unplugged: if it was the card, it is quiet now (its link down) */
 bool usbaudio_start(struct usbdev *d, const UBYTE *conf, int len, ULONG id);    /* usbaudio.c: a sound card? */
 void usbaudio_frame(void);              /* every millisecond, from the platform's timer: the next packet */
 void usbaudio_tell(void);
+void usbaudio_gone(struct usbdev *d);   /* d was unplugged: if it was the card, the sound goes nowhere until one comes */
 int usb_request(struct usbdev *d, UBYTE type, UBYTE req, UWORD value, UWORD index, void *data, int len);
 void usb_storage(struct usbdev *d, int intf, const UBYTE *ep_in, const UBYTE *ep_out);
 void usb_disks(void);                   /* storage.c: registers what was found */
