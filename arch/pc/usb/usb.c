@@ -222,6 +222,8 @@ static void setup(struct usbdev *d)
 		hub(d);
 		return;
 	}
+	if (usbnet_start(d, c, n, id))          /* a network card: usbnet.c */
+		return;
 	void (*done)(struct usbin *, int) = NULL;
 	int intf = 0;
 	bool disk = false, used = false;

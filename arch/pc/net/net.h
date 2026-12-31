@@ -5,7 +5,9 @@
 
 #include <tos/types.h>
 #include "../pci.h"
+#if defined(__i386__) || defined(__x86_64__)
 #include "../io.h"
+#endif
 
 struct netcard {
 	const char *name;
@@ -56,7 +58,11 @@ extern ULONG net_ip;
 extern void *net_memory;
 void *dma_alloc(ULONG bytes);           /* arch/pc/pc.c */
 void net_wait(ULONG ticks);             /* 5 ms each */
+#if defined(__i386__) || defined(__x86_64__)
 static inline void net_us(int us) { while (us-- > 0) (void)inb(0x61); }
+#else
+void net_us(int us);                    /* gem4pi: its own */
+#endif
 
 static inline UWORD swap16(UWORD v) { return (UWORD)(v << 8 | v >> 8); }
 static inline ULONG swap32(ULONG v) { return v << 24 | (v & 0xFF00) << 8 | (v >> 8 & 0xFF00) | v >> 24; }

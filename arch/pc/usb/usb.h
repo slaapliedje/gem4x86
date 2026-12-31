@@ -33,6 +33,7 @@ struct usbin {
 	void (*done)(struct usbin *x, int len);
 	void *priv;
 	UBYTE last[8];                      /* the keyboard's report before */
+	UBYTE bulk;                         /* a bulk pipe (a network card's), read as reports are; size up to 2 KB */
 };
 
 /* One direction of a disk's pipes. The driver keeps its state in here. */
@@ -67,6 +68,9 @@ struct usbhc {
 	int (*bulk)(struct usbbulk *p, void *data, int len, ULONG ms);
 	void (*bulk_reset)(struct usbbulk *p);  /* after a stall: the toggle starts again */
 	void (*poll)(struct usbhc *hc);     /* 200 times a second, in the timer interrupt */
+	/* a bulk transfer out without waiting, from the timer interrupt too (a network card's frames): 1 started, 0 the
+	 * last one is still going, -1 can't. NULL: none */
+	int (*output)(struct usbbulk *p, const void *data, int len);
 	void *priv;
 };
 
@@ -82,6 +86,9 @@ bool gamepad_start(struct usbdev *d, int intf, int size);    /* gamepad.c: size 
 void gamepad_in(struct usbin *x, int len);
 struct joy;
 bool usb_joy(struct joy *j);            /* X_JOY */
+bool usbnet_start(struct usbdev *d, const UBYTE *conf, int len, ULONG id);      /* usbnet.c: a network card? */
+struct netcard;
+struct netcard *usbnet_card(void);      /* the one found, or NULL */
 int usb_request(struct usbdev *d, UBYTE type, UBYTE req, UWORD value, UWORD index, void *data, int len);
 void usb_storage(struct usbdev *d, int intf, const UBYTE *ep_in, const UBYTE *ep_out);
 void usb_disks(void);                   /* storage.c: registers what was found */

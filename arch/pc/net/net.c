@@ -10,6 +10,7 @@
 #include <tos/inet.h>
 #include <tos/netinfo.h>
 #include "net.h"
+#include "../usb/usb.h"
 
 struct netcard *net_card;
 ULONG net_ip;                           /* in network order, as everything in a packet */
@@ -409,6 +410,7 @@ void net_init(void)
 		return;
 	}
 	inet_start();
+#if defined(__i386__) || defined(__x86_64__)
 	struct pcidev *p;
 	for (int i = 0; !net_card && (p = pci_class(0x020000, 0xFF0000, i)) != NULL; i++)
 		for (unsigned k = 0; !net_card && k < sizeof probes / sizeof *probes; k++)
@@ -417,6 +419,11 @@ void net_init(void)
 		net_card = el3_isa();
 	if (!net_card)
 		net_card = ne2k_probe(NULL);
+#else
+	(void)probes;
+#endif
+	if (!net_card)
+		net_card = usbnet_card();       /* usb/usbnet.c: found by usb_init, which comes first */
 	if (!net_card) {
 		kprintf("net: no card I know\n");
 		return;
