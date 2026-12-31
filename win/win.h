@@ -53,7 +53,7 @@ struct module {
 	char path[260];
 	u8 *base;
 	u32 size, entry;
-	int refs, started, tls, driver;
+	int refs, started, tls, driver, nothreads;      /* nothreads: it doesn't want to be told of them */
 	u32 tlsdir;                             /* where its image has its thread data, 0: none */
 	const struct dll *ours;                 /* one of ours has no image */
 };

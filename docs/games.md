@@ -1,6 +1,6 @@
 # Playing games
 
-New in 0.4. Which games have been tried, and on what: the [compatibility list](https://slaapliedje.github.io/gem4x86-compatibility/).
+Which games have been tried, and on what: the [compatibility list](https://slaapliedje.github.io/gem4x86-compatibility/).
 Most have only been started for a minute, by a script. Reports of what works, and of what doesn't, are welcome there.
 
 **Ctrl+Alt+Del ends a game** that has the whole screen, whatever it is doing.
@@ -26,6 +26,9 @@ a game that wants a Pentium 4. What doesn't suit it is hidden, but can be shown,
 
 The key to your library is in `GOG.KEY` beside the launcher. Whoever has that file can fetch your games: don't pass it on.
 gem4x86 has nothing to do with GOG, and GOG doesn't support this. It uses the way in that other open source programs use as well.
+
+Where a game is there for DOS and for Windows with 3dfx graphics, as Quake is, the launcher asks which one to start. A remark such as
+"works great" beside a game means that somebody has played it on gem4x86.
 
 You don't need the launcher. A DOS game in a folder starts from the desktop, by its program or its batch file.
 

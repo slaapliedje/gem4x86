@@ -77,6 +77,13 @@ static int planar;                      /* A0000-AFFFF are vga.c's, as pg has it
 static struct { u32 v, p[4]; } ems;
 static struct vm86 *U;
 static jmp_buf out;
+
+/* Flat real mode ("unreal"): a real-mode program that went into protected mode for a moment, to load segments of 4 GB,
+ * and back. The limits stay, and with 67h it reaches all memory. Ultima VII is one ("Voodoo"). See cpu86_flat. */
+static int flat;                        /* the data segments reach 4 GB */
+static int pe;                          /* it is in that moment: selectors are its own GDT's */
+static u32 gdt;                         /* where that is */
+static u32 far_at;                      /* set by an access beyond 64 KB */
 #define LEAVE 1000                      /* longjmp(out, LEAVE + why); 1: go on (an exception went to its vector) */
 
 /* the time: VM_TICK at each change of the 200 Hz timer; the speed limit; how many instructions a tick */
@@ -95,6 +102,11 @@ static void pages(void)
 			if (p && at < 256)
 				pg[at] = (u8 *)(uintptr_t)(p + (i & 3) * 4096u);
 		}
+#ifndef __arm__
+	if (U && U->vga)                        /* a PC's card, open to the program: to us, too, where it is */
+		for (u32 i = 0xA0; i < 0xC0; i++)
+			pg[i] = (u8 *)(uintptr_t)(i * 4096u);
+#endif
 	planar = vga_planar;
 	if (planar)
 		for (u32 i = 0xA0; i < 0xB0; i++)
@@ -147,7 +159,7 @@ static _Noreturn void page_fault(u32 lin, int write)
 /* above 1088 KB, in protected mode: the runner's memory */
 static inline u8 *host(u32 lin, int n, int write)
 {
-	if (lin < ram_lo || lin > ram_hi - (u32)n || !pm)
+	if (lin < ram_lo || lin > ram_hi - (u32)n || (!pm && !flat))
 		page_fault(lin, write);
 	return (u8 *)(uintptr_t)lin;
 }
@@ -267,12 +279,14 @@ static inline void lim(int s, u32 off, int n)
 static inline u32 rd(int s, u32 off, int n)
 {
 	lim(s, off, n);
+	far_at |= off;
 	return rdlin(sbase[s] + off, n);
 }
 
 static inline void wr(int s, u32 off, int n, u32 v)
 {
 	lim(s, off, n);
+	far_at |= off;
 	wrlin(sbase[s] + off, n, v);
 }
 
@@ -291,7 +305,23 @@ static void real_seg(int s, u32 v)
 {
 	sel[s] = v & 0xFFFF;
 	sbase[s] = sel[s] << 4;
-	slim[s] = 0xFFFF;
+	slim[s] = flat && s != CS ? ~0u : 0xFFFF;
+	sx[s] = sbig[s] = 0;
+}
+
+/* a segment register in the moment of protected mode: from the program's GDT; 0 for one that isn't there */
+static void pe_seg(int s, u32 v)
+{
+	u32 d = gdt + (v & 0xFFF8), lo = 0, hi = 0;
+	sel[s] = v & 0xFFFF;
+	if (v & 0xFFF8) {
+		lo = rdlin(d, 4);
+		hi = rdlin(d + 4, 4);
+	}
+	sbase[s] = lo >> 16 | (hi & 0xFF) << 16 | (hi & 0xFF000000u);
+	slim[s] = (lo & 0xFFFF) | (hi & 0xF0000);
+	if (hi & 0x800000)
+		slim[s] = slim[s] << 12 | 0xFFF;
 	sx[s] = sbig[s] = 0;
 }
 
@@ -364,6 +394,8 @@ static inline void setseg(int s, u32 v)
 {
 	if (pm)
 		(void)pm_seg(s, v, 1);
+	else if (pe)
+		pe_seg(s, v);
 	else
 		real_seg(s, v);
 }
@@ -834,6 +866,18 @@ static u32 now_us(void)                 /* the time as the program has seen it g
 	return hz200() * 5000u + (part > 4999 ? 4999 : part);
 }
 
+/* cpu86_flat on a PC: ports are the processor's own again. The card's are open to the program there, and the timer's and
+ * the AdLib's are the kernel's; here nobody would know of them. */
+static inline void pc_ports(void)
+{
+#ifndef __arm__
+	if (flat && !pm) {
+		ip = ip0;
+		leave(VM_IRQ);
+	}
+#endif
+}
+
 static _Noreturn void port_insn(void)   /* for the runner; waiting for the retrace is not counted */
 {
 	if ((R[EDX] & 0xFFFF) == 0x3DA)
@@ -1002,7 +1046,16 @@ static void twobyte(void)
 	case 0x01:
 		decode();
 		if (mreg == 4) {                /* SMSW: protected and virtual, maths chip, as v86 mode on a 486 */
-			setrm(misreg ? n : 2, 0x0033);
+			setrm(misreg ? n : 2, flat && !pe ? 0x0032 : 0x0033);
+			return;
+		}
+		if (flat && !misreg && mreg < 4) {
+			if (mreg == 2)
+				gdt = rd(mseg, moff + 2, 4) & (n == 4 ? ~0u : 0xFFFFFFu);
+			else if (mreg < 2) {            /* SGDT, SIDT; what it says of its IDT (LIDT) isn't needed: it has its interrupts off */
+				wr(mseg, moff, 2, mreg ? 0x3FF : 0);
+				wr(mseg, moff + 2, 4, 0);
+			}
 			return;
 		}
 		if (pm && mreg < 2 && !misreg) {        /* SGDT, SIDT: ring 3 may; nothing to see */
@@ -1025,6 +1078,15 @@ static void twobyte(void)
 		setflags(flags() | ZF);
 		return;
 	}
+	case 0x20: case 0x22:                   /* MOV r,CR0 and MOV CR0,r */
+		r = fetch8();
+		if (!flat || (r & 0xF8) != 0xC0)
+			gp();
+		if (op == 0x20)
+			R[r & 7] = pe ? 0x33 : 0x32;
+		else
+			pe = R[r & 7] & 1;
+		return;
 	case 0x0B: case 0xFF:
 		exc(6);
 	case 0xA0: push(sel[FS], n); return;
@@ -1363,6 +1425,7 @@ static void exec1(void)
 		setreg(mreg, n, imul2(getrm(n), v, n));
 		return;
 	case 0x6C: case 0x6D: case 0x6E: case 0x6F:
+		pc_ports();
 		port_insn();
 	case 0x80: case 0x82:
 		decode();
@@ -1571,18 +1634,22 @@ static void exec1(void)
 		return;
 	}
 	case 0xE4: case 0xE6:
+		pc_ports();
 		if (msz == 2 && pit_quick(op == 0xE4, fetch8()))
 			return;
 		port_insn();
 	case 0xEC: case 0xEE:
+		pc_ports();
 		if (msz == 2 && (opl_quick(op, R[EDX]) || pit_quick(op == 0xEC, R[EDX])))
 			return;
 		if (vga_quick(op))
 			return;
 		port_insn();
 	case 0xE5: case 0xE7:
+		pc_ports();
 		port_insn();
 	case 0xED: case 0xEF:
+		pc_ports();
 		if (vga_quick(op))
 			return;
 		port_insn();
@@ -1758,5 +1825,47 @@ long cpu86_run(struct vm86 *u)
 		}
 		ins_tick++;
 		exec1();
+	}
+}
+
+/* Flat real mode, on the PC too: virtual 8086 mode has segments of 64 KB only, so an access beyond them traps, and so do
+ * the instructions that make them longer. Here the program goes on from such a trap until it has done without for a while;
+ * then the processor can have it back. Returns what cpu86_run does; VM_INSN also if this isn't it. */
+#define QUIET 48                        /* a way in and out costs about as much as so many instructions here */
+long cpu86_flat(struct vm86 *u)
+{
+	static int quiet, n;
+#ifndef CPU86_TEST
+	if (!ram_hi)
+		(void)Supexec(bounds);
+#endif
+	if (ram_lo < 0x110000u)
+		ram_lo = 0x110000u;
+	U = u;
+	flat = 1;
+	pe = 0;
+	pg_mem = 0;                             /* (pages: the card may have come or gone) */
+	if (!load(u))
+		return VM_TRAP;
+	quiet = n = 0;
+	int j = setjmp(out);
+	if (j >= LEAVE) {
+		store(u);
+		return j - LEAVE;
+	}
+	for (;; n++) {
+		far_at = 0;
+		exec1();
+		quiet = far_at > 0xFFFF || pe ? 0 : quiet + 1;
+		if (quiet < QUIET && ((n & 1023) || pe || hz200() == tick_at))
+			continue;
+		tick_at = hz200();
+		int s = 0;                      /* a segment can still be the GDT's */
+		while (s < 6 && sbase[s] == sel[s] << 4)
+			s++;
+		if (s == 6 || n > 1000000) {
+			store(u);
+			return quiet < QUIET ? VM_TICK : VM_IRQ;
+		}
 	}
 }

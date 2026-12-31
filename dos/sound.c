@@ -59,8 +59,9 @@ static struct {
 	int dac;                        /* command 10h's, until the next */
 } sb = { .tc = 128, .block = 0x7FF };
 
-#define SBIRQ 7
-static void sb_irq(int wide) { sb.irqs |= (u8)(1 << wide); irq_raise(SBIRQ); }
+static int sbirq = 7;
+void snd_irq(int n) { if (n == 5 || n == 7 || n == 10) sbirq = n; }     /* as the game's settings have it */
+static void sb_irq(int wide) { sb.irqs |= (u8)(1 << wide); irq_raise(sbirq); }
 
 static void sb_say(int b) { if (sb.outn < 64) sb.out[sb.outn++] = (u8)b; }
 
@@ -256,8 +257,35 @@ static void opl_data(u32 x)
 
 /* ---- ports ----------------------------------------------------------------------------------- */
 
+/* No MIDI interface at 330h, and a game that is set up for one (GOG's settings are, DOSBox always has it) waits for ever until it
+ * takes a byte. After a second of nothing else there is one, which plays nothing. Not before: who looks whether there is one is to
+ * find none, and take the AdLib. */
+static struct { u32 since, last; int there, ack; } midi;
+
+static int midi_in(u32 p, u32 *v)
+{
+	u32 t = hz200();
+	if (!midi.there && p == 0x331) {
+		if (t - midi.last > 4)
+			midi.since = t;
+		midi.last = t;
+		if (t - midi.since < 200)
+			return 0;
+		midi.there = 1;
+		(void)__x86_trap14(0x5612L, (long)"DOS program: it waits for a MIDI interface at 330h; its music goes nowhere");
+	}
+	if (!midi.there)
+		return 0;
+	*v = p == 0x330 ? 0xFE : midi.ack ? 0 : 0x80;
+	if (p == 0x330)
+		midi.ack = 0;
+	return 1;
+}
+
 int snd_in(u32 p, u32 *v)               /* is it one of ours? */
 {
+	if ((p == 0x330 || p == 0x331) && midi_in(p, v))
+		return 1;
 	*v = 0xFF;
 	if (p < 8 || (p >= 0xC0 && p < 0xD0)) {
 		int w = p >= 0xC0;
@@ -287,6 +315,14 @@ int snd_in(u32 p, u32 *v)               /* is it one of ours? */
 				*v |= 1u << c;
 		return 1;
 	}
+	if (p >= 0x81 && p <= 0x8B) {           /* the page registers: Apogee's sound library reads them back */
+		static const signed char ch[11] = { 2, 3, 1, -1, -1, -1, 0, -1, 6, 7, 5 };
+		int c = ch[p - 0x81];
+		if (c < 0)
+			return 0;
+		*v = dma[c].page;
+		return 1;
+	}
 	if (!on)
 		return 0;
 	switch (p) {
@@ -294,7 +330,7 @@ int snd_in(u32 p, u32 *v)               /* is it one of ours? */
 	case 0x389: case 0x229: case 0x221: case 0x38B: case 0x223: *v = 0; return 1;
 	case 0x224: *v = sb.mi; return 1;
 	case 0x225:
-		*v = sb.mi == 0x80 ? 4 : sb.mi == 0x81 ? 0x22 : sb.mi == 0x82 ? sb.irqs : sb.mix[sb.mi];
+		*v = sb.mi == 0x80 ? sbirq == 5 ? 2 : sbirq == 10 ? 8 : 4 : sb.mi == 0x81 ? 0x22 : sb.mi == 0x82 ? sb.irqs : sb.mix[sb.mi];
 		return 1;
 	case 0x22A:
 		if (sb.outn) {
@@ -311,6 +347,10 @@ int snd_in(u32 p, u32 *v)               /* is it one of ours? */
 
 int snd_out(u32 p, u32 v)
 {
+	if (midi.there && (p == 0x330 || p == 0x331)) {
+		midi.ack |= p == 0x331;
+		return 1;
+	}
 	if (p < 8 || (p >= 0xC0 && p < 0xD0)) {
 		int w = p >= 0xC0;
 		u32 k = w ? (p - 0xC0) / 2 : p;

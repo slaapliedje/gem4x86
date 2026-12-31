@@ -7,6 +7,10 @@
  * and returns why (VM_INSN, VM_TICK, VM_IRQ, VM_TRAP, VM_PAGE), in real or protected mode (u->pm). */
 long cpu86_run(struct vm86 *u);
 
+/* The same for a while, for a real-mode program whose segments reach 4 GB ("flat real mode"), from an instruction that
+ * virtual 8086 mode refused; on the PC too */
+long cpu86_flat(struct vm86 *u);
+
 /* X_VMLDT: descriptor n of the program's table, below VM_NLDT; 0, 0 empties it */
 void cpu86_ldt(unsigned int n, unsigned int lo, unsigned int hi);
 

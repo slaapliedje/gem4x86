@@ -342,6 +342,15 @@ struct piece {
 	const char *what;
 };
 
+/* A CompactFlash card takes nearly as long for 4 KB as for 128, so what comes from the network is collected. One file at a time. */
+static FILE *open_big(const char *path, const char *how)
+{
+	static char room[128 * 1024];
+	FILE *f = fopen(path, how);
+	if (f) setvbuf(f, room, _IOFBF, sizeof room);
+	return f;
+}
+
 static int p_out(void *ctx, const unsigned char *d, size_t l)
 {
 	struct piece *p = ctx;
@@ -471,9 +480,9 @@ static int one_file(const char *id, const char *item, const char *dir, struct pi
 	}
 	if (kind[0] && strcmp(kind, "DepotFile")) return 0;     /* a link */
 	p->what = to;
-	if (!fresh && (p->f = fopen(path, "r+b")) != NULL) { fseek(p->f, 0, SEEK_END); have = ftell(p->f); }
-	else if (!(p->f = fopen(path, "w+b"))) return fail("This file can't be written:  %s", to);
-	if (have > all) { fclose(p->f); if (!(p->f = fopen(path, "w+b"))) return fail("This file can't be written:  %s", to); have = 0; }
+	if (!fresh && (p->f = open_big(path, "r+b")) != NULL) { fseek(p->f, 0, SEEK_END); have = ftell(p->f); }
+	else if (!(p->f = open_big(path, "w+b"))) return fail("This file can't be written:  %s", to);
+	if (have > all) { fclose(p->f); if (!(p->f = open_big(path, "w+b"))) return fail("This file can't be written:  %s", to); have = 0; }
 	for (c = js_first(js_get(item, "chunks")); c && !r; c = js_next(c)) {
 		long l = js_num(js_get(c, "size"));
 		if (have < at + l) r = piece(id, c, p, at);     /* whole pieces were checked when they came */
@@ -569,8 +578,8 @@ static int old_file(const char *id, const char *build, const char *item, const c
 	folders(path);
 	p->what = to;
 	for (int time_ = 0; ; time_++) {
-		if (!fresh && !time_ && (p->f = fopen(path, "r+b")) != NULL) { fseek(p->f, 0, SEEK_END); have = ftell(p->f); }
-		else have = 0, p->f = fopen(path, "w+b");
+		if (!fresh && !time_ && (p->f = open_big(path, "r+b")) != NULL) { fseek(p->f, 0, SEEK_END); have = ftell(p->f); }
+		else have = 0, p->f = open_big(path, "w+b");
 		if (!p->f) return fail("This file can't be written:  %s", to);
 		*p->done = before + have / 1024;
 		while (!r && have < all) {

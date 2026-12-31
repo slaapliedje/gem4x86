@@ -89,7 +89,88 @@ static u32 make_sel(u32 base, u32 limit, u32 rights)
 	return s;
 }
 
-static struct seg *seg(u32 sel) { return (sel & 4) && sel >> 3 < VM_NLDT && ldt[sel >> 3].used ? &ldt[sel >> 3] : NULL; }
+static const u32 *table;                /* the program changes the bases in its table itself (Ultima VIII): there it is */
+static struct seg *seg(u32 sel)
+{
+	struct seg *s = (sel & 4) && sel >> 3 < VM_NLDT ? &ldt[sel >> 3] : NULL;
+	if (s && table) {
+		const u32 *d = table + (sel >> 3) * 2;
+		if ((d[1] & 0x9000) == 0x9000) {
+			s->base = d[0] >> 16 | (d[1] & 0xFF) << 16 | (d[1] & 0xFF000000u);
+			s->limit = (d[0] & 0xFFFF) | (d[1] & 0xF0000);
+			if (d[1] & 0x800000)
+				s->limit = s->limit << 12 | 0xFFF;
+			s->rights = (u16)((d[1] >> 8 & 0xFF) | (d[1] >> 8 & 0xD000));
+			s->used = 1;
+		}
+	}
+	return s && s->used ? s : NULL;
+}
+
+/* Such a program copies the interrupt table, too (SIDT), changes gates in its copies and loads one or the other (LIDT).
+ * What it sees at the processor's table is this one, with its handlers as we know them. */
+u8 *linear(u32 a);
+static u16 idt[256][4], idt_was[256][4];
+static u32 see_idt(u32 at)              /* the address a segment is to have: this table's, if it is the processor's */
+{
+#ifndef __arm__
+	struct __attribute__((packed)) { u16 limit; u32 base; } g;
+	__asm__ volatile("sidt %0" : "=m"(g));
+	if (at != g.base || !table)
+		return at;
+	for (u32 n = 0; n < 256; n++) {
+		int fault = n < 8 || (n > 9 && n < 15) || n == 16 || n == 17;
+		idt[n][0] = (u16)(fault ? evec[n].off : ivec[n].off);
+		idt[n][1] = fault ? evec[n].sel : ivec[n].sel;
+		idt[n][2] = 0xE600;
+		idt[n][3] = 0;
+	}
+	memcpy(idt_was, idt, sizeof idt);
+	return (u32)idt;
+#else
+	return at;
+#endif
+}
+
+static void load_idt(u32 at)            /* LIDT */
+{
+	at = see_idt(at);                       /* the first one again? */
+	const u16 *g = (const u16 *)(const void *)(at == (u32)idt ? (const u8 *)idt : linear(at));
+	for (u32 n = 0; n < 256; n++, g += 4) {
+#ifdef TRACE
+		if (memcmp(g, idt_was[n], 4)) fprintf(stderr, "GATE %x: %04x:%04x %04x (was %04x:%04x)\r\n", n, g[1], g[0], g[2], idt_was[n][1], idt_was[n][0]);
+#endif
+	}
+}
+
+static int own_table(void)              /* it reads the processor's GDT, to find it? */
+{
+#ifndef __arm__
+	struct __attribute__((packed)) { u16 limit; u32 base; } g;
+	__asm__ volatile("sgdt %0" : "=m"(g));
+	if (table || cpu.addr < g.base || cpu.addr > g.base + g.limit)
+		return 0;
+	long at = __x86_trap14((long)X_VMLDT, -1L, 0L, 0L);
+	if (at <= 0)
+		return 0;
+	table = (const u32 *)at;
+	/* It expects to have ring 0, and tells a 386 from a 286 by setting IOPL, which only ring 0 can: PUSHF; POP AX; OR AX,3000h;
+	 * PUSH AX; POPF; PUSHF; POP AX; TEST AX,3000h; JZ (a 286). Not to jump is right. */
+	static const u8 test[13] = { 0x9C, 0x58, 0x0D, 0, 0x30, 0x50, 0x9D, 0x9C, 0x58, 0xA9, 0, 0x30, 0x74 };
+	for (u32 i = 0; i < VM_NLDT; i++) {
+		if (!ldt[i].used || !(ldt[i].rights & 8) || ldt[i].limit > 0xFFFF || ldt[i].base < 0x100000)
+			continue;
+		u8 *c = linear(ldt[i].base);
+		for (u32 k = 0; k + 14 <= ldt[i].limit; k++)
+			if (c[k] == 0x9C && !memcmp(c + k, test, sizeof test))
+				c[k + 12] = c[k + 13] = 0x90;
+	}
+	return 1;
+#else
+	return 0;                               /* (cpu86.c: SGDT finds nothing there yet) */
+#endif
+}
+
 static u32 base(u32 sel)
 {
 	struct seg *s = seg(sel & 0xFFFF);
@@ -321,18 +402,24 @@ void dpmi_enter(void)
 	cpu.pm = 1;
 }
 
+static u8 *room16;
 void dpmi_end(void)                     /* the client's program is over */
 {
 	if (!client)
 		return;
 	client = 0;
+	table = NULL;
 	cpu.pm = 0;
+	if (room16)
+		mem_give(room16);
 	for (int i = 0; i < 256; i++)
 		if (blocks[i].at) {
-			(void)Mfree(blocks[i].at);
+			if (!room16)
+				mem_give(blocks[i].at);
 			blocks[i].at = NULL;
 			blocks[i].gone = 0;
 		}
+	room16 = NULL;
 	for (u32 i = 0; i < VM_NLDT; i++)
 		if (ldt[i].used) {
 			ldt[i].used = 0;
@@ -342,8 +429,13 @@ void dpmi_end(void)                     /* the client's program is over */
 
 /* ---- INT 31h ----------------------------------------------------------------------------------- */
 
+int dpmi_small(void) { return client && !wide; }        /* a 16-bit extender's program: it has all the memory it is to have */
+
 static int d_err(u32 e)
 {
+#ifdef TRACE
+	fprintf(stderr, "DPMI ERR %x: ax%04x bx%04x cx%04x\r\n", e, AX, BX, CX);
+#endif
 	SETAX(e);
 	cpu.eflags |= FL_C;
 	return 1;
@@ -356,7 +448,7 @@ static void blocks_gone(void)           /* the memory is needed now */
 {
 	for (int i = 0; i < 256; i++)
 		if (blocks[i].at && blocks[i].gone) {
-			(void)Mfree(blocks[i].at);
+			mem_give(blocks[i].at);
 			blocks[i].at = NULL;
 			blocks[i].gone = 0;
 		}
@@ -364,13 +456,59 @@ static void blocks_gone(void)           /* the memory is needed now */
 
 /* Many programs still read what they gave back, on their way out (Anvil of Dawn): in DOS it is there as before. So it
  * stays, and is the first to be given out again. */
-static void block_free(u32 i) { blocks[i].gone = 1; }
+static void block_free(u32 i) { if (wide) blocks[i].gone = 1; else blocks[i].at = NULL; }
 #define BLOCK(i) ((i) && (i) <= 256 && blocks[(i) - 1].at && !blocks[(i) - 1].gone)
+
+/* 16-bit extenders are of the days when a PC had 16 MB at the most, and so were their programs' ideas: Ultima VIII takes all
+ * there is, 8 MB at a time, to see how much that is, and gets lost where that never ends, or where the pieces don't lie side by
+ * side. So there is one piece of 15 MB for them, and theirs are from it, the first place that is large enough. */
+#define MOST16 (15u << 20)
+static u32 room16_len;
+static u32 gap16(u32 want, u8 **at)     /* the largest free place in it, or the first of that size */
+{
+	u32 most = 0;
+	if (!room16) {
+		long n = (mem_most() - 1024 * 1024L) & ~0xFFFFL;
+		room16_len = n <= 0 ? 0 : n > (long)MOST16 ? MOST16 : (u32)n;
+		room16 = room16_len ? (u8 *)mem_take((long)room16_len) : NULL;
+		if ((long)room16 <= 0) {
+			room16 = NULL;
+			return 0;
+		}
+	}
+	for (u8 *p = room16, *end = room16 + room16_len; p < end;) {
+		u8 *next = end, *past = end;
+		for (int i = 0; i < 256; i++)
+			if (blocks[i].at && blocks[i].at >= p && blocks[i].at < next) {
+				next = blocks[i].at;
+				past = next + blocks[i].len;
+			}
+		u32 n = (u32)(next - p);
+		if (want && n >= want) {
+			*at = p;
+			return n;
+		}
+		if (n > most)
+			most = n;
+		p = past;
+	}
+	return want ? 0 : most;
+}
 
 static u32 block_new(u32 len)           /* the index + 1, or 0 */
 {
 	int i, best = -1;
 	len = (len + 4095) & ~4095u;
+	if (!wide) {
+		u8 *at = NULL;
+		for (i = 0; i < 256 && blocks[i].at; i++)
+			;
+		if (i == 256 || !len || !gap16(len, &at))
+			return 0;
+		blocks[i].at = at;
+		blocks[i].len = len;
+		return (u32)i + 1;
+	}
 	for (i = 0; len && i < 256; i++)        /* one that was given back, if it isn't far too large */
 		if (blocks[i].at && blocks[i].gone && blocks[i].len >= len && blocks[i].len / 2 <= len && (best < 0 || blocks[i].len < blocks[best].len))
 			best = i;
@@ -378,9 +516,9 @@ static u32 block_new(u32 len)           /* the index + 1, or 0 */
 		blocks[best].gone = 0;
 		return (u32)best + 1;
 	}
-	if ((long)len > Mxalloc(-1L, 3) - 1024 * 1024L)
+	if ((long)len > mem_most() - 1024 * 1024L)
 		blocks_gone();
-	long free = Mxalloc(-1L, 3);
+	long free = mem_most();
 	for (i = 0; i < 256 && blocks[i].at; i++)
 		;
 	if (i == 256) {
@@ -390,7 +528,7 @@ static u32 block_new(u32 len)           /* the index + 1, or 0 */
 	}
 	if (i == 256 || !len || (long)len > free - 1024 * 1024L)
 		return 0;
-	blocks[i].at = (u8 *)Mxalloc((long)len, 3);
+	blocks[i].at = (u8 *)mem_take((long)len);
 	if ((long)blocks[i].at <= 0) {
 		blocks[i].at = NULL;
 		return 0;
@@ -432,7 +570,7 @@ static int int31(void)
 	}
 	case 0x0003: SETAX(8); break;
 	case 0x0006: if (!g) return d_err(0x8022); SET16(cpu.ecx, g->base >> 16); SET16(cpu.edx, g->base); break;
-	case 0x0007: if (!g) return d_err(0x8022); g->base = CX << 16 | DX; load(s >> 3); break;
+	case 0x0007: if (!g) return d_err(0x8022); g->base = see_idt(CX << 16 | DX); load(s >> 3); break;
 	case 0x0008: if (!g) return d_err(0x8022);
 		g->limit = CX << 16 | DX;
 		if (g->limit > 0xFFFFF) g->limit |= 0xFFF;
@@ -458,7 +596,7 @@ static int int31(void)
 		} else {
 			g = &ldt[s >> 3];
 			u32 lim = P16(p) | (u32)(p[6] & 15) << 16;
-			g->base = P16(p + 2) | (u32)p[4] << 16 | (u32)p[7] << 24;
+			g->base = see_idt(P16(p + 2) | (u32)p[4] << 16 | (u32)p[7] << 24);
 			g->limit = p[6] & 0x80 ? lim << 12 | 0xFFF : lim;
 			g->rights = (u16)(p[5] | 0x70 | (p[6] & 0xD0) << 8);
 			g->used = 1;
@@ -515,9 +653,10 @@ static int int31(void)
 	case 0x0400: SETAX(0x005A); SET16(cpu.ebx, 5); SETL(cpu.ecx, 4); SET16(cpu.edx, 0x0870); break;
 	case 0x0500: {
 		u8 *p = linear(base(cpu.es) + reg(cpu.edi));
-		long n = Mxalloc(-1L, 3) - 1024 * 1024L;
+		long n = mem_most() - 1024 * 1024L;
 		u32 f = n > 0 ? (u32)n & ~4095u : 0;
 		if (f > 64u << 20) f = 64u << 20;
+		if (!wide) f = gap16(0, NULL);
 		memset(p, 0xFF, 48);
 		P32(p) = f;
 		for (i = 1; i < 10; i++)
@@ -638,6 +777,8 @@ void dpmi_exception(u32 n)
 #ifdef TRACE
 	{ static int c; const u8 *b = linear(base(cpu.cs) + cpu.eip); if (c++ < 60) fprintf(stderr, "EXC %u err %x at %04x:%08x (%02x %02x %02x %02x %02x %02x) addr %x ds %x es %x fs %x gs %x ss:sp %x:%x esi %x edi %x eax %x\r\n", n, cpu.err, cpu.cs, cpu.eip, b[0], b[1], b[2], b[3], b[4], b[5], cpu.addr, cpu.ds, cpu.es, cpu.fs, cpu.gs, cpu.ss, cpu.esp, cpu.esi, cpu.edi, cpu.eax); }
 #endif
+	if (n == 14 && own_table())
+		return;
 	if (n > 31 || evec[n].sel == romsel) {
 		static char s[40];
 		snprintf(s, sizeof s, "exception %u", n);
@@ -849,6 +990,17 @@ void dpmi_instruction(void)
 	}
 	case 0x0F:
 		if (*c == 0x06) { len++; break; }               /* clts */
+		if (*c == 0x01 && table && !aw && (c[1] & 0x38) == 0x18 && c[1] < 0xC0) {        /* lidt */
+			static const u8 bx[8] = { 1, 1, 0, 0, 0, 0, 0, 1 };
+			u32 m = c[1] & 7, mod = c[1] >> 6, a = bx[m] ? BX : m == 2 || m == 3 || (m == 6 && mod) ? cpu.ebp & 0xFFFF : 0;
+			a += m < 6 && !(m & 1) ? SI : m < 6 ? DI : 0;
+			len += 2;
+			if (mod == 1) { a += (u32)(int)(signed char)c[2]; len++; }
+			if (mod == 2 || (!mod && m == 6)) { a += P16(c + 2); len += 2; }
+			a = base(sg >= 0 ? (u32)sg : m == 2 || m == 3 || (m == 6 && mod) ? cpu.ss : cpu.ds) + (a & 0xFFFF);
+			load_idt(P32(linear(a) + 2));
+			break;
+		}
 		if (*c == 0x20) {                               /* mov r32, cr0..3: something harmless */
 			u32 *r[8] = { &cpu.eax, &cpu.ecx, &cpu.edx, &cpu.ebx, &cpu.esp, &cpu.ebp, &cpu.esi, &cpu.edi };
 			*r[c[1] & 7] = (c[1] >> 3 & 7) == 0 ? 0x11 : 0;

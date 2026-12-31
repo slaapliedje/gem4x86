@@ -57,7 +57,8 @@ enum {
 #define X_VMPORT  0x5606                /* (port | bytes << 16 | write << 24, value): one access, with the card */
 
 #define X_VMLDT   0x5607                /* (n, low, high): descriptor n of the program's table, below VM_NLDT.
-                                         * Always a ring 3 segment of code or data; 0, 0 empties it */
+                                         * Always a ring 3 segment of code or data; 0, 0 empties it.
+                                         * (-1): the program changes its table itself; the table's address */
 #define VM_NLDT   1024
 
 /* An UltraSound: (op, a, b, c). 0 is there one to have? base | irq << 12 | dma << 16 | its memory, 256 KB each, << 20;

@@ -32,6 +32,7 @@ struct dc {
 	int opaque, x, y;
 	HANDLE font, brush, pen, bitmap;
 	u32 align;
+	u32 wnd;                                /* whose it is, from GetDC */
 	struct rect whole;                      /* clip, before the program narrowed it; empty: it did not */
 };
 struct obj *obj_get(HANDLE h, int kind);

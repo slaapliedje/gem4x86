@@ -13,9 +13,31 @@
 
 #define KEEP (2 * 1024 * 1024L)         /* left for TOS */
 
+/* TOS's memory. How much there is takes long to find out, on a PC with much of it, and extenders ask thousands of times. */
+static struct { long most; u32 at; int known; } room;
+long mem_most(void)                     /* the largest piece */
+{
+	if (!room.known || hz200() - room.at > 200) {
+		room.most = Mxalloc(-1L, 3);
+		room.at = hz200();
+		room.known = 1;
+	}
+	return room.most;
+}
+long mem_take(long n)
+{
+	room.known = 0;
+	return Mxalloc(n, 3);
+}
+void mem_give(void *p)
+{
+	room.known = 0;
+	(void)Mfree(p);
+}
+
 static u32 avail(void)
 {
-	long n = Mxalloc(-1L, 3);
+	long n = mem_most();
 	return n > KEEP ? (u32)(n - KEEP) & ~0xFFFFu : 0;
 }
 
@@ -46,7 +68,7 @@ void xms_service(void)                  /* the far call INT 2Fh, 4310h gives out
 	case 0x04: case 0x06: a20 = 0; break;
 	case 0x07: SETAX(a20); SETL(cpu.ebx, 0); return;
 	case 0x08:
-		n = avail() / 1024;
+		n = dpmi_small() ? 0 : avail() / 1024;  /* (dpmi.c: gap16) */
 		if (n > 32 * 1024) n = 32 * 1024;       /* more confuses some */
 		SETAX(n);
 		SET16(cpu.edx, n);
@@ -56,8 +78,8 @@ void xms_service(void)                  /* the far call INT 2Fh, 4310h gives out
 		for (i = 0; i < 64 && xh[i].used; i++)
 			;
 		if (i == 64) { e = 0xA1; break; }
-		if (h * 1024 > avail()) { e = 0xA0; break; }
-		xh[i].at = h ? (u8 *)Mxalloc((long)h * 1024, 3) : NULL;
+		if (h * 1024 > avail() || dpmi_small()) { e = 0xA0; break; }
+		xh[i].at = h ? (u8 *)mem_take((long)h * 1024) : NULL;
 		if (h && !xh[i].at) { e = 0xA0; break; }
 		xh[i].kb = h;
 		xh[i].used = 1;
@@ -67,7 +89,7 @@ void xms_service(void)                  /* the far call INT 2Fh, 4310h gives out
 	case 0x0A:
 		if (h < 1 || h > 64 || !xh[h - 1].used) { e = 0xA2; break; }
 		if (xh[h - 1].locks) { e = 0xAB; break; }
-		if (xh[h - 1].at) (void)Mfree(xh[h - 1].at);
+		if (xh[h - 1].at) mem_give(xh[h - 1].at);
 		xh[h - 1].used = 0;
 		break;
 	case 0x0B: {
@@ -102,10 +124,10 @@ void xms_service(void)                  /* the far call INT 2Fh, 4310h gives out
 		u32 kb = BX;
 		if (h < 1 || h > 64 || !xh[h - 1].used) { e = 0xA2; break; }
 		if (xh[h - 1].locks) { e = 0xAB; break; }
-		u8 *m = kb ? (u8 *)Mxalloc((long)kb * 1024, 3) : NULL;
+		u8 *m = kb ? (u8 *)mem_take((long)kb * 1024) : NULL;
 		if (kb && !m) { e = 0xA0; break; }
 		if (m && xh[h - 1].at) memcpy(m, xh[h - 1].at, (kb < xh[h - 1].kb ? kb : xh[h - 1].kb) * 1024);
-		if (xh[h - 1].at) (void)Mfree(xh[h - 1].at);
+		if (xh[h - 1].at) mem_give(xh[h - 1].at);
 		xh[h - 1].at = m;
 		xh[h - 1].kb = kb;
 		break;
@@ -153,7 +175,7 @@ static void put(int p, u32 m)
 /* whole pages of the processor's, for that */
 static void *pages(u8 **at, u32 n)
 {
-	void *b = n ? (void *)Mxalloc((long)(n * EP + 4095), 3) : NULL;
+	void *b = n ? (void *)mem_take((long)(n * EP + 4095)) : NULL;
 	*at = b ? (u8 *)(((unsigned long)b + 4095) & ~4095ul) : NULL;
 	return b;
 }
@@ -229,7 +251,7 @@ int ems_service(void)
 			if (map[p] && (map[p] >> 16 & 0x7FFF) == h)
 				map[p] = 0;
 		frame();
-		if (eh[h].at) (void)Mfree(eh[h].block);
+		if (eh[h].at) mem_give(eh[h].block);
 		eh[h].used = 0;
 		break;
 	case 0x46: SETAL(0x40); break;
@@ -303,7 +325,7 @@ int ems_service(void)
 			if (map[p] && (map[p] >> 16 & 0x7FFF) == h && (map[p] & 0xFFFF) >= n)
 				map[p] = 0;
 		frame();
-		if (old) (void)Mfree(old);
+		if (old) mem_give(old);
 		break;
 	}
 	case 0x53:

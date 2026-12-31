@@ -13,6 +13,7 @@ without any warranty. It contains no code of Atari's, Microsoft's or 3dfx's.
 | `third_party/musashi/softfloat` | gem4x86; it stands in the place of SoftFloat 2b, whose terms do not go with the GPL | GPL 2 or later |
 | `third_party/musashi/softfloat/softfloat_c.c`: the same in C, for gem4pi's ARM | gem4x86 | GPL 2 or later |
 | `third_party/openlibm`: the 68882's functions on gem4pi's ARM | [OpenLibm](https://openlibm.org) (FreeBSD msun, Sun's FDLIBM), by way of [ELKS](https://github.com/ghaerr/elks) | Sun's FDLIBM notice, BSD, ISC, MIT, `licenses/openlibm.txt` |
+| `third_party/pl_mpeg`: MPEG-1 films in Windows programs; changed | [PL_MPEG](https://github.com/phoboslab/pl_mpeg), Dominic Szablewski | MIT, `licenses/pl_mpeg.txt` |
 | `third_party/lwip`: TCP/IP | [lwIP](https://savannah.nongnu.org/projects/lwip/), Copyright (c) 2001-2004 Swedish Institute of Computer Science | BSD, `licenses/lwip.txt` |
 | `win/fonts.c`: the letters in Windows programs, made from DejaVu Sans Condensed | [DejaVu](https://dejavu-fonts.github.io/), Copyright (c) 2003 Bitstream, Inc.; changes in the public domain | Bitstream Vera, `licenses/dejavu.txt` |
 | `kernel/layouts.c`: made from the keyboard layouts | [xkeyboard-config](https://www.freedesktop.org/wiki/Software/XKeyboardConfig/) | MIT and similar, `licenses/xkeyboard-config.txt` |

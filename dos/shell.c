@@ -482,6 +482,36 @@ int shell_more(void)                    /* 1: a program is there to be run */
 	return 0;
 }
 
+/* The sound card's interrupt as DOSBox's settings have it, for games that are set up for it: here, or in the file beside it that
+ * GOG has them in (NAME_single.conf says how the game starts, NAME.conf the rest). BLASTER= is told, too. */
+static void sound_as(const char *name)
+{
+	char f[128], *u = NULL;
+	static char t[24576];
+	snprintf(f, sizeof f, "%s", name);
+	for (char *p = f; *p; p++)
+		if (!strncasecmp(p, "_single", 7)) u = p;
+	for (int i = 0; i < 2; i++) {
+		long h, n;
+		if (i && !u) break;
+		if (i) memmove(u, u + 7, strlen(u + 7) + 1);
+		if ((h = Fopen(f, 0)) < 0) continue;
+		n = Fread((short)h, sizeof t - 1, t);
+		(void)Fclose((short)h);
+		t[n > 0 ? n : 0] = 0;
+		for (char *p = t; p && strncasecmp(p + strspn(p, " \t"), "[autoexec]", 10); p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL) {
+			char *q = p + strspn(p, " \t");
+			if (strncasecmp(q, "irq", 3) || q[3 + strspn(q + 3, " \t")] != '=') continue;
+			int irq = atoi(strchr(q, '=') + 1);
+			if (irq != 5 && irq != 7) continue;     /* (BLASTER= has one digit for it) */
+			snd_irq(irq);
+			char *e = dos_env();
+			for (int k = 0; k < 1000; k++)
+				if (!memcmp(e + k, "BLASTER=A220 I", 14)) e[k + 14] = (char)('0' + irq);
+		}
+	}
+}
+
 int shell_start(const char *name, const char *args)     /* a batch file, or DOSBox's settings: 1 as above, 0 the end, -1 neither */
 {
 	size_t l = strlen(name);
@@ -506,6 +536,7 @@ int shell_start(const char *name, const char *args)     /* a batch file, or DOSB
 		file[0].at = p + strcspn(p, "\r\n");
 		conf = 1;
 		echo_on = 0;
+		sound_as(name);
 	}
 	return shell_more();
 }

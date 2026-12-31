@@ -1126,6 +1126,16 @@ W static u32 SetEnvironmentVariableA(const char *n, const char *v)
 	*e = 0;
 	return 1;
 }
+W static u32 SetEnvironmentVariableW(const u16 *n, const u16 *v)
+{
+	char a[128], b[512];
+	int i;
+	for (i = 0; n[i] && i < 127; i++) a[i] = (char)n[i];
+	a[i] = 0;
+	for (i = 0; v && v[i] && i < 511; i++) b[i] = (char)v[i];
+	b[i] = 0;
+	return SetEnvironmentVariableA(a, v ? b : NULL);
+}
 W static u32 GetEnvironmentVariableA(const char *n, char *to, u32 room)
 {
 	char *p = find_env(n);
@@ -1296,6 +1306,19 @@ W static u32 WaitForMultipleObjects(u32 n, const HANDLE *h, u32 all, u32 ms)
 W static u32 GetACP(void) { return 1252; }
 W static u32 GetOEMCP(void) { return 437; }
 W static u32 GetCPInfo(u32 cp, u32 *i) { (void)cp; memset(i, 0, 20); i[0] = 1; i[1] = '?'; return 1; }
+W static u32 IsValidLocale(u32 id, u32 how) { (void)how; return (id & 0x3FF) == 9; }     /* English */
+W static u32 EnumSystemLocalesA(u32 fn, u32 how) { (void)how; (void)callw(fn, 1, (u32)"00000409"); return 1; }
+W static int GetDateFormatA(u32 id, u32 how, const struct systime *t, const char *fmt, char *to, int n)
+{
+	struct systime now;
+	char b[32];
+	(void)id, (void)how, (void)fmt;
+	if (!t) GetLocalTime(&now), t = &now;
+	int l = snprintf(b, sizeof b, "%u/%u/%u", (unsigned)t->m, (unsigned)t->d, (unsigned)t->y) + 1;
+	if (n) give(to, (u32)n, b);
+	return l;
+}
+W static void FatalAppExitA(u32 n, const char *text) { (void)n; trouble("%s", text); }
 W static u32 IsValidCodePage(u32 cp) { return cp == 1252 || cp == 437; }
 W static u32 GetUserDefaultLangID(void) { return 0x409; }
 W static u32 GetLocaleInfoA(u32 lc, u32 what, char *to, u32 room)
@@ -1681,7 +1704,7 @@ int list_folders(const char *path, char **names)
 	return n;
 }
 W static u32 SleepEx(u32 ms, u32 al) { (void)al; Sleep(ms); return 0; }
-W static u32 DisableThreadLibraryCalls(u32 m) { (void)m; return 1; }
+W static u32 DisableThreadLibraryCalls(u32 h) { struct module *m = of_handle(h); if (m) m->nothreads = 1; return m != NULL; }
 W static u32 LoadModule(const char *n, void *p) { (void)n, (void)p; return 2; }
 W static u32 GetPrivateProfileSectionA(const char *sec, char *to, u32 room, const char *file)   /* its lines, one after the other */
 {
@@ -1733,9 +1756,9 @@ struct fn kernel32_fns[] = {
 	F(FindResourceA), F(SizeofResource), F(LoadResource), F(LockResource), { "FreeResource", zero0_ }, F(GetTempFileNameA), F(GetDiskFreeSpaceExA), F(OpenFile), { "_lopen", lopen_ }, { "_lcreat", lcreat_ }, { "_lread", lread_ }, { "_lwrite", lwrite_ }, { "_hread", lread_ }, { "_hwrite", lwrite_ }, { "_llseek", llseek_ }, { "_lclose", lclose_ },
 	 F(DosDateTimeToFileTime), F(GetSystemDirectoryA), F(GetSystemInfo), F(GetTempPathA), F(GetTickCount), F(GetTimeZoneInformation), F(GetUserDefaultLangID), F(GetVersion),
 	F(GetVersionExA), F(GetWindowsDirectoryA), F(GlobalAlloc), F(GlobalFree), F(GlobalMemoryStatus), F(HeapAlloc), F(HeapCompact), F(HeapCreate), F(HeapFree),
-	F(HeapReAlloc), F(HeapSize), F(HeapValidate), F(InterlockedExchange), F(IsBadReadPtr), F(IsValidCodePage), F(LCMapStringA), F(LCMapStringW),
+	F(HeapReAlloc), F(HeapSize), F(HeapValidate), F(InterlockedExchange), F(IsBadReadPtr), F(IsValidCodePage), F(IsValidLocale), F(EnumSystemLocalesA), F(GetDateFormatA), F(FatalAppExitA), F(LCMapStringA), F(LCMapStringW),
 	F(LoadLibraryA), F(MoveFileA), F(MulDiv), F(MultiByteToWideChar), F(QueryPerformanceCounter), F(QueryPerformanceFrequency), F(RaiseException),
-	F(ReadFile), F(RemoveDirectoryA), F(RtlUnwind), F(SetCurrentDirectoryA), F(SetEnvironmentVariableA), F(SetFileAttributesA), F(SetFilePointer),
+	F(ReadFile), F(RemoveDirectoryA), F(RtlUnwind), F(SetCurrentDirectoryA), F(SetEnvironmentVariableA), F(SetEnvironmentVariableW), F(SetFileAttributesA), F(SetFilePointer),
 	F(SetFileTime), F(SetHandleCount), F(SetLastError), F(SetLocalTime), F(SetStdHandle), F(Sleep), F(SystemTimeToFileTime), F(TerminateProcess),
 	F(CreateProcessA), F(CreateProcessW), F(LoadLibraryW), F(OutputDebugStringW), F(GlobalAddAtomW), F(ReadProcessMemory), F(WriteProcessMemory), F(VirtualProtect), F(VirtualProtectEx), F(FlushInstructionCache), F(GetThreadContext), F(SetThreadContext), F(ResumeThread),
 	{ "GetStartupInfoW", GetStartupInfoA }, F(GetFileTime), F(GetLogicalDriveStringsA), F(LoadLibraryExA), F(CreateEventA), F(SetEvent), F(ResetEvent), F(GetProfileIntA), F(GetProfileStringA), F(UnhandledExceptionFilter), F(IsProcessorFeaturePresent), F(OutputDebugStringA), F(DeviceIoControl),

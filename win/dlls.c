@@ -8,11 +8,14 @@
 #define T(n) extern struct fn n##_fns[]
 T(kernel32); T(user32); T(gdi32); T(advapi32); T(winmm); T(ole32); T(shell32); T(comctl32); T(comdlg32); T(dsetup); T(version); T(more); T(ntdll); T(ntoskrnl); T(service); T(thread); T(wave); T(imm32); T(oleaut32); T(winspool); T(ddraw); T(dsound); T(dinput); T(wsock32);
 extern const int wsock32_n;
+T(quartz);
 extern const int kernel32_n, user32_n, gdi32_n, advapi32_n, others_n[5], version_n, more_n, ntdll_n, ntoskrnl_n, service_n, thread_n, wave_n;
 
 struct dll dlls[] = {
 	{ "KERNEL32.DLL", kernel32_fns, 0, 0 }, { "USER32.DLL", user32_fns, 0, 0 }, { "GDI32.DLL", gdi32_fns, 0, 0 }, { "ADVAPI32.DLL", advapi32_fns, 0, 0 },
-	{ "WINMM.DLL", winmm_fns, 0, 0 }, { "OLE32.DLL", ole32_fns, 0, 0 }, { "SHELL32.DLL", shell32_fns, 0, 0 }, { "COMCTL32.DLL", comctl32_fns, 0, 0 }, { "COMDLG32.DLL", comdlg32_fns, 0, 0 }, { "DSETUP.DLL", dsetup_fns, 3, 0 }, { "VERSION.DLL", version_fns, 0, 0 }, { "NTDLL.DLL", ntdll_fns, 0, 0 }, { "NTOSKRNL.EXE", ntoskrnl_fns, 0, 0 }, { "IMM32.DLL", imm32_fns, 4, 0 }, { "OLEAUT32.DLL", oleaut32_fns, 2, 0 }, { "WINSPOOL.DRV", winspool_fns, 1, 0 }, { "DDRAW.DLL", ddraw_fns, 2, 0 }, { "DSOUND.DLL", dsound_fns, 4, 0 }, { "DINPUT.DLL", dinput_fns, 1, 0 }, { "WSOCK32.DLL", wsock32_fns, 0, 0 },
+	{ "WINMM.DLL", winmm_fns, 0, 0 }, { "OLE32.DLL", ole32_fns, 0, 0 }, { "SHELL32.DLL", shell32_fns, 0, 0 }, { "COMCTL32.DLL", comctl32_fns, 0, 0 }, { "COMDLG32.DLL", comdlg32_fns, 0, 0 }, { "DSETUP.DLL", dsetup_fns, 3, 0 }, { "VERSION.DLL", version_fns, 0, 0 }, { "NTDLL.DLL", ntdll_fns, 0, 0 }, { "NTOSKRNL.EXE", ntoskrnl_fns, 0, 0 }, { "IMM32.DLL", imm32_fns, 4, 0 }, { "OLEAUT32.DLL", oleaut32_fns, 2, 0 }, { "WINSPOOL.DRV", winspool_fns, 1, 0 }, { "DDRAW.DLL", ddraw_fns, 3, 0 }, { "DSOUND.DLL", dsound_fns, 4, 0 }, { "DINPUT.DLL", dinput_fns, 1, 0 }, { "WSOCK32.DLL", wsock32_fns, 0, 0 },
+	/* GOG's Ultima IX has COM's functions from a DSHOW.DLL of its own, for films on the Windows of today */
+	{ "DSHOW.DLL", ole32_fns, 0, 0 }, { "QUARTZ.DLL", quartz_fns, 1, 0 },
 	{ NULL, NULL, 0, 0 }
 };
 
@@ -75,6 +78,7 @@ void dlls_init(void)
 	join(&dlls[4], wave_fns, wave_n);
 	for (struct dll *d = dlls; d->name; d++)
 		if (d->f == wsock32_fns) d->n = wsock32_n;
+		else if (d->f == ole32_fns) d->n = dlls[5].n;
 	for (struct dll *d = dlls; d->name; d++)
 		qsort(d->f, (size_t)d->n, sizeof *d->f, by_name);
 }

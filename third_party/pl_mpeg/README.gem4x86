@@ -1,0 +1,2 @@
+PL_MPEG by Dominic Szablewski, https://github.com/phoboslab/pl_mpeg, MIT licence (in the file).
+Changed: a B picture can be left out (plm_skip_b).

@@ -616,7 +616,10 @@ struct module *load_module(const char *name)
 				m->ours = d;
 			return m;
 		}
-	if (b != name)
+	/* Glide is the one for this PC's card, wherever a game's own is: GOG's games bring one for the graphics cards of today */
+	if (!strcasecmp(path, "GLIDE2X.DLL") && Fattrib("C:\\WINDOWS\\SYSTEM\\GLIDE2X.DLL", 0, 0) >= 0)
+		strcpy(path, "C:\\WINDOWS\\SYSTEM\\GLIDE2X.DLL");
+	else if (b != name)
 		snprintf(path, sizeof path, "%s%s", name, ext);
 	else
 		snprintf(path, sizeof path, "%.*s%s%s", program ? (int)(base_name(program->path) - program->path) : 0, program ? program->path : "", b, ext);

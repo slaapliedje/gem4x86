@@ -11,5 +11,7 @@ struct start {
 };
 int start_net(struct start *s, int host);                /* the settings for playing over the network instead: 1, or 0: there are none */
 int start_find(const char *dir, struct start *s);       /* the game in this folder (with a \ at its end): 1, or 0 */
+int start_windows(const char *dir, struct start *s);    /* the Windows program that GOG starts first, for games that have one: 1, or 0 */
+int start_suit(const char *dir, int slow);         /* settings GOG made for the PCs of today, for one with a 3dfx card: 1, if there were any to change */
 int start_keys(const char *dir, const struct start *s);  /* the joystick's keys for this game, if we know them and it has none yet */
 #endif

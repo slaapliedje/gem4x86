@@ -18,7 +18,7 @@ MANX=${MANX:-$PWD/../manx-tosx86} CA=${CA:-/etc/ssl/certs/ca-certificates.crt}
 if [ -f "$MANX/build/tosx86/libbearssl.a" ] && [ -f "$CA" ]; then
 	make -s games MANX="$MANX"
 	mmd -i "$fs" ::GAMES
-	mcopy -o -i "$fs" build/games/GAMES.APP ::GAMES
+	mcopy -o -i "$fs" build/games/GAMES.APP apps/games/TRIED.TXT ::GAMES
 	mcopy -o -i "$fs" "$CA" ::GAMES/ROOTS.PEM
 else
 	echo "mkimage: without the games launcher (no $MANX/build/tosx86/libbearssl.a, or no $CA)"

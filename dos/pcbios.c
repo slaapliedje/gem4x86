@@ -621,6 +621,12 @@ static int mouse(void)
 		ms.mx = ms.my = 0;
 		break;
 	case 0x0C: ms.mask = CX; ms.seg = cpu.es; ms.off = DX; break;
+	case 0x14: {                            /* the same, and the one before is given back (Ultima VIII) */
+		u32 m = ms.mask, sg = ms.seg, o = ms.off;
+		ms.mask = CX; ms.seg = cpu.es; ms.off = DX;
+		SET16(cpu.ecx, m); SET16(cpu.edx, o); cpu.es = sg;
+		break;
+	}
 	case 0x24: SET16(cpu.ebx, 0x0800); SET16(cpu.ecx, 0x0400); break;
 	}
 	return DONE;

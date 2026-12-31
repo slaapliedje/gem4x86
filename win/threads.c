@@ -74,7 +74,7 @@ void strands_turn(void) { quiet = 0; go(next_one()); }          /* time is up; t
 static void tell_dlls(u32 why)                  /* a thread begins, 2, or ends, 3 */
 {
 	for (struct module *m = modules; m; m = m->next)
-		if (m->started && m->entry && !m->driver && m != program)
+		if (m->started && m->entry && !m->driver && !m->nothreads && m != program)
 			(void)callw(m->entry, 3, (u32)m->base, why, 0u);
 }
 static void clear_up(void)                      /* stacks of those that ended */

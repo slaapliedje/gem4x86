@@ -642,6 +642,7 @@ LONG v86_enter(struct regs *r, struct vm86 *u);         /* arch/pc/v86.c */
 void v86_common(void);
 bool v86_quick(struct regs *r);
 bool v86_step(struct regs *r);
+bool v86_table(struct regs *r);
 void v86_out(void);
 _Noreturn void v86_trap(struct regs *r, bool tick);
 #endif
@@ -655,6 +656,8 @@ void pc_trap(struct regs *r)
 	if (vm) {
 		v86_out();
 		if (r->vec == 1 && v86_step(r))
+			return;
+		if (v86_table(r))
 			return;
 		if (v86_quick(r))
 			return;

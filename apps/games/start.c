@@ -222,6 +222,80 @@ int start_find(const char *dir, struct start *s)
 	return 0;
 }
 
+/* Ultima IX comes set to Direct3D, 1600 x 1200 and 32 bits. It has a driver for 3dfx cards of its own. Only where all is still as GOG
+ * has it: who changed it knows why. A slow PC is spared the light that flickers and what else its OPTIONS.TXT advises, but not what
+ * may hide things that the game needs. */
+int start_suit(const char *dir, int slow)
+{
+	static const char *const line[][2] = {
+		{ "Game Rasterizer=2", "Game Rasterizer=3" }, { "GameScreenWidth=1600", "GameScreenWidth=640" }, { "GameScreenHeight=1200", "GameScreenHeight=480" },
+		{ "GameScreenDepth=32", "GameScreenDepth=16" },
+		{ "Flicker=1", "Flicker=0" }, { "SkipFrames=0", "SkipFrames=3" }, { "MoveDelta=5", "MoveDelta=20" }, { "WaterShading=1", "WaterShading=0" },
+		{ "TreeShadows=1", "TreeShadows=0" }, { "PoofOptimize=0", "PoofOptimize=3" } };
+	char f[300], tmp[310], *t;
+	FILE *o;
+	int n = 0, ok;
+	snprintf(f, sizeof f, "%su9.exe", dir);
+	if (!(o = fopen(f, "r"))) return 0;
+	fclose(o);
+	snprintf(f, sizeof f, "%sOptions.ini", dir);
+	snprintf(tmp, sizeof tmp, "%sOPTIONS.G4X", dir);
+	if (!(t = slurp(f))) return 0;
+	for (int go = 0; go < 2; go++) {                /* look first */
+		if (go && (n != 4 || !(o = fopen(tmp, "wb")))) { free(t); return 0; }
+		for (char *p = t; *p; ) {
+			size_t l = strcspn(p, "\r\n"), e = l + strspn(p + l, "\r\n");
+			const char *put = NULL;
+			for (int i = 0; i < (slow ? 10 : 4); i++)
+				if (strlen(line[i][0]) == l && !strncmp(p, line[i][0], l)) { put = line[i][1]; n += !go && i < 4; }
+			if (go) {
+				if (put) fputs(put, o); else fwrite(p, 1, l, o);
+				fwrite(p + l, 1, e - l, o);
+			}
+			p += e;
+		}
+	}
+	free(t);
+	ok = !ferror(o);
+	ok &= !fclose(o);
+	return ok && !remove(f) && !rename(tmp, f);
+}
+
+int start_windows(const char *dir, struct start *s)
+{
+	char d[300], *t;
+	size_t l;
+	int r = 0;
+	DIR *o;
+	struct dirent *e;
+	memset(s, 0, sizeof *s);
+	snprintf(d, sizeof d, "%s", dir);
+	l = strlen(d);
+	if (l > 1 && d[l - 1] == SEP && d[l - 2] != ':') d[l - 1] = 0;
+	if (!(o = opendir(d))) return 0;
+	while (!r && (e = readdir(o)) != NULL) {
+		char full[420], p[200];
+		l = strlen(e->d_name);
+		if (l > 100 || l < 6 || strncasecmp(e->d_name, "goggame-", 8) || strcasecmp(e->d_name + l - 5, ".info")) continue;
+		snprintf(full, sizeof full, "%s%s", dir, e->d_name);
+		if (!(t = slurp(full))) continue;
+		for (const char *k = js_first(js_get(js_start(t), "playTasks")); k && !r; k = js_next(k)) {
+			FILE *f;
+			if (!js_true(js_get(k, "isPrimary")) || !js_text(js_get(k, "path"), p, sizeof p) || (l = strlen(p)) < 5 || strcasecmp(p + l - 4, ".exe")) continue;
+			for (char *q = p; *q; q++) if (*q == '\\' || *q == '/') *q = SEP;
+			if ((l > 9 && !strcasecmp(p + l - 10, "dosbox.exe")) || (l > 10 && !strcasecmp(p + l - 11, "scummvm.exe"))) continue;
+			snprintf(s->prog, sizeof s->prog, "%s%s", dir, p);
+			if (!(f = fopen(s->prog, "r"))) continue;
+			fclose(f);
+			js_text(js_get(k, "arguments"), s->args, sizeof s->args);
+			r = 1;
+		}
+		free(t);
+	}
+	closedir(o);
+	return r;
+}
+
 int start_net(struct start *s, int host)        /* GOG has them beside ..._single.conf */
 {
 	char f[300], *e;

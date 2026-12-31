@@ -893,12 +893,24 @@ static void play(const char *dir)
 	struct start s;
 	char d[300], *p;
 	static char tail[130];
-	if (!start_find(dir, &s)) {
+	static struct start win;
+	int dos = start_find(dir, &s);
+	if (pc.fx) (void)start_suit(dir, pc.mhz < 1000);
+	/* Quake has both: GOG starts the one for a 3dfx card, and has the other in DOSBox */
+	if (start_windows(dir, &win) && (!dos || (pc.fx && form_alert(1, "[2][This game is there twice:|for your 3dfx card, and for|DOS, without it.][3dfx|DOS]") == 1))) {
+		redraw();
+		if (dos && s.disc[0]) strcpy(win.disc, s.disc);         /* its music */
+		s = win;
+		dos = 1;
+		s.conf[0] = 0;
+	}
+	if (!dos) {
 		form_alert(1, "[1][It isn't clear which program|starts this game. Please look|into its folder.][  OK  ]");
 		return;
 	}
-	if (!network(&s, how)) return;
-	start_keys(dir, &s);
+	how[0] = 0;
+	if (s.conf[0] && !network(&s, how)) return;
+	if (s.conf[0]) start_keys(dir, &s);
 	if (s.conf[0]) { strcpy(s.prog, s.conf); snprintf(s.args, sizeof s.args, "%s%s%s%s%s", s.work, s.speed[0] || how[0] ? "|" : "", s.speed, how[0] ? "|" : "", how); }       /* (it mounts the disc as well) */
 	else if (s.disc[0]) {
 		long r = __x86_trap14(X_CDIMAGE, 1L, s.disc);

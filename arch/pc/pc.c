@@ -573,7 +573,7 @@ void arch_memory(void)
 	bool tail = bot == kend && blobs <= VWIN && kend <= VWIN_END;
 	if ((bot <= VWIN || tail) && t >= 0x2000000u) {         /* 32 MB: enough to leave it out */
 		/* (4 MB; 12 where there is plenty: some programs of the time are larger than 4) */
-		ULONG end = t >= 0x8000000u ? 0x1000000u : VWIN_END;
+		ULONG end = t >= 0xF000000u ? 0x1800000u : t >= 0x7800000u ? 0x1000000u : VWIN_END;      /* Ultima IX is 15 MB, and can't be moved */
 		if (tail) {
 			memcpy((void *)(uintptr_t)end, __blobs, kend - blobs);
 			blob_move = end - blobs;

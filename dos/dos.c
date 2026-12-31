@@ -211,7 +211,7 @@ static int device(const char *p)        /* CON, NUL ... in any directory */
 	if (!strcmp(n, "NUL")) return D_NUL;
 	if (!strcmp(n, "AUX") || !strcmp(n, "COM1") || !strcmp(n, "COM2")) return D_AUX;
 	if (!strcmp(n, "PRN") || !strcmp(n, "LPT1") || !strcmp(n, "LPT2")) return D_PRN;
-	if (!strcmp(n, "EMMXXXX0")) return D_EMM;
+	if (!strcmp(n, "EMMXXXX0") && !flat_real) return D_EMM; /* (those refuse to run where there is one) */
 	return D_FILE;
 }
 
@@ -448,6 +448,36 @@ static long rd(int h, u32 lin, u32 n)   /* into the megabyte */
 
 /* Load and start (mode 0) or only load (1) a program, or an overlay (3).
  * Returns a DOS error, or 0. */
+static void inherit(u32 seg)            /* the child gets the parent's handles */
+{
+	u8 *from = jft(), *to = mem + seg * 16 + 0x18;
+	for (u32 i = 0; i < 20 && i < jft_n(); i++)
+		if (from[i] < NSFT && sft[from[i]].used && !(sft[from[i]].mode & 0x80)) {
+			to[i] = from[i];
+			sft[from[i]].used++;
+		}
+}
+
+/* Does it go into protected mode for a moment, for segments of 4 GB (cpu86.c: cpu86_flat)? Those ask first whether they
+ * are in protected mode already, and give up: a program can't be told otherwise, the processor answers SMSW itself.
+ * So the question is taken out. MOV EAX,1; MOV CR0,EAX is not how DOS extenders go there, which keep the other bits. */
+static void flat_look(u8 *p, u32 n)
+{
+	static const u8 go[9] = { 0x66, 0xB8, 1, 0, 0, 0, 0x0F, 0x22, 0xC0 };
+	u32 i;
+	for (i = 0; i + 9 < n && (p[i] != 0x66 || memcmp(p + i, go, 9)); i++)
+		;
+	if (i + 9 >= n)
+		return;
+	flat_real = 1;
+	for (i = 0; i + 5 < n; i++)
+		if (p[i] == 0x0F && p[i + 1] == 1 && p[i + 2] == 0xE0 && (p[i + 3] == 0xA9 || p[i + 3] == 0x25 || (p[i + 3] == 0x66 && p[i + 4] == 0x83))) {
+			p[i] = 0x31;                    /* SMSW AX (then TEST or AND of bit 0): XOR AX,AX; NOP */
+			p[i + 1] = 0xC0;
+			p[i + 2] = 0x90;
+		}
+}
+
 static int load(const char *name, int mode, u32 envseg, const u8 *tail, u32 pb)
 {
 	static u8 hdr[28];
@@ -534,18 +564,12 @@ static int load(const char *name, int mode, u32 envseg, const u8 *tail, u32 pb)
 		}
 	}
 	(void)Fclose((short)h);
+	flat_look(mem + base * 16, exe ? image : 0);
 	if (mode == 3)
 		return 0;
 
-	/* the child gets the parent's handles */
-	if (psp) {
-		u8 *from = jft(), *to = mem + seg * 16 + 0x18;
-		for (u32 i = 0; i < 20 && i < jft_n(); i++)
-			if (from[i] < NSFT && sft[from[i]].used && !(sft[from[i]].mode & 0x80)) {
-				to[i] = from[i];
-				sft[from[i]].used++;
-			}
-	}
+	if (psp)
+		inherit(seg);
 	u32 ss, sp, cs, ip;
 	if (exe) {
 		ss = base + H(14); sp = H(16);
@@ -743,8 +767,13 @@ static int f_read(void)
 		return fail(6);
 	u8 *to = PTR(cpu.ds, DX);
 	u32 n = CX;
-	if (f->dev == D_FILE)
-		return result(n ? Fread((short)f->tos, (long)n, to) : 0);
+	if (f->dev == D_FILE) {
+		long r = n ? Fread((short)f->tos, (long)n, to) : 0;
+		u32 a = LIN(cpu.ds, DX);
+		if (r > 0 && hw && a >= 0xA0000 && a < 0xC0000) /* straight onto the screen */
+			memcpy(linear(a), to, a + (u32)r <= 0xC0000 ? (u32)r : 0xC0000 - a);
+		return result(r);
+	}
 	if (f->dev != D_CON || !n)
 		return result(0);
 	static int left, at;                    /* a line that didn't fit */
@@ -952,6 +981,8 @@ static u32 by_fcb(u32 fn)
 		got = 0;
 	if (!wr && got % (long)rs)                      /* the last record is filled up */
 		memset(mem + a + got, 0, rs - (u32)got % rs);
+	if (!wr && hw && a >= 0xA0000 && a < 0xC0000)   /* straight onto the screen (Ultima II's pictures) */
+		memcpy(linear(a), mem + a, a + (u32)got <= 0xC0000 ? (u32)got : 0xC0000 - a);
 	u32 done = ((u32)got + (wr ? 0 : rs - 1)) / rs;
 	if (block) {
 		SET16(cpu.ecx, done);
@@ -1281,6 +1312,12 @@ static int dos21(void)
 	case 0x51: case 0x62: SET16(cpu.ebx, psp); break;
 	case 0x52: cpu.es = DATA; SET16(cpu.ebx, 0x26); break;
 	case 0x54: SETAL(verify); break;
+	case 0x55:                              /* undocumented: a child at DX, up to segment SI, which runs from now on (Phar Lap 286) */
+		make_psp(DX, 0, M16(psp * 16 + 0x2C), mem + psp * 16 + 0x80, psp);
+		M16(DX * 16 + 2) = (u16)SI;
+		inherit(DX);
+		psp = DX;
+		break;
 	case 0x56: return result(Frename(0, path(cpu.ds, DX), path(cpu.es, DI)));
 	case 0x57: {
 		_DOSTIME t;

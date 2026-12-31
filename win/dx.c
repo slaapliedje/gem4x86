@@ -379,6 +379,7 @@ W static u32 dd_setmode(void *o, u32 w, u32 h, u32 bpp)
 {
 	(void)o;
 	note("win: DirectDraw %u x %u, %u bits", (unsigned)w, (unsigned)h, (unsigned)bpp);
+	if (bpp == 32 || bpp == 24) bpp = 16;           /* and that is what its surfaces say */
 	if (w > 640 || h > 480 || (bpp != 8 && bpp != 16)) return DDERR(120);
 	if (dd.on && dd.bpp != (int)bpp) dd_leave();
 	dd.w = (int)w, dd.h = (int)h, dd.bpp = (int)bpp;
@@ -416,6 +417,8 @@ W static u32 dd_qi(struct com *o, const void *g, void **to)
 W static u32 DirectDrawCreate(void *guid, void **to, void *x) { (void)guid, (void)x; dd_1.refs++; *to = &dd_1; return 0; }
 W static u32 DirectDrawEnumerateA(u32 fn, u32 ref) { (void)callw(fn, 4, 0u, (u32)"display", (u32)"Primary Display Driver", ref); return 0; }
 
+W static u32 DirectDrawEnumerateExA(u32 fn, u32 ref, u32 how) { (void)how; (void)callw(fn, 5, 0u, (u32)"Primary Display Driver", (u32)"display", ref, 0u); return 0; }
+
 /* ---- DirectSound ------------------------------------------------------------------------------ */
 struct dsb {
 	struct com c;
@@ -427,6 +430,10 @@ struct dsb {
 	u32 at, frac;                           /* the frame to be mixed next, and 65536ths */
 	int vol, pan, gl, gr;                   /* hundredths of dB; and as factors, 256 is 1 */
 };
+u32 film_graph(void **to);
+int film_screen(u8 **fb, int *pitch, int *w, int *h);
+int film_voice(u8 *ring, u32 bytes, u32 freq);
+u32 film_at(void);
 static struct { int on; u32 rate, last, played, mixed; u8 *ring; u32 size; struct dsb *all; } ds;
 
 static int factor(int db)                       /* 10 to the power of db / 2000, times 256 */
@@ -780,6 +787,32 @@ static const void *const di_v[] = { T(pal_qi), T(com_addref), T(di_release), T(d
 static struct com di_1 = { di_v, 0 };
 W static u32 DirectInputCreateA(u32 inst, u32 version, void **to, void *x) { (void)inst, (void)version, (void)x; di_1.refs++; *to = &di_1; return 0; }
 
+/* For films (film.c): the screen, and a voice in the mixer, which plays a ring of 16 bits in stereo over and over */
+int film_screen(u8 **fb, int *pitch, int *w, int *h)
+{
+	if (!dd.w) dd.w = 640, dd.h = 480, dd.bpp = 16;
+	if (dd.bpp != 16 || !dd_take()) return 0;
+	*fb = dd.fb + dd.oy * dd.pitch + dd.ox * 2, *pitch = dd.pitch, *w = dd.w, *h = dd.h;
+	return 1;
+}
+static struct dsb *film;
+int film_voice(u8 *ring, u32 bytes, u32 freq)   /* NULL: no more */
+{
+	if (film) {
+		struct dsb **q = &ds.all;
+		film->playing = 0;
+		while (*q && *q != film) q = &(*q)->next;
+		if (*q) *q = film->next;
+		free(film), film = NULL;
+	}
+	if (!ring || (!ds.on && !ds_start(22050)) || !(film = calloc(1, sizeof *film))) return 0;
+	film->data = ring, film->len = bytes, film->freq = freq, film->chans = 2, film->bits = 16, film->loop = 1;
+	gains(film);
+	film->next = ds.all, ds.all = film, film->playing = 1;
+	return 1;
+}
+u32 film_at(void) { return film ? film->at : 0; }       /* the frame that is mixed next, 70 ms before it is heard */
+
 /* The same by CoCreateInstance: 1, if it is one of these */
 u32 dx_class(const void *id, void **to);
 u32 dx_class(const void *id, void **to)
@@ -788,15 +821,18 @@ u32 dx_class(const void *id, void **to)
 	case 0x47D4D946: return !DirectSoundCreate(NULL, to, NULL);
 	case 0xD7B70EE0: return !DirectDrawCreate(NULL, to, NULL);
 	case 0x25E609E0: return !DirectInputCreateA(0, 0x500, to, NULL);
+	case 0xE436EBB3: return film_graph(to);
 	}
 	return 0;
 }
 
-struct fn ddraw_fns[2] = { F(DirectDrawCreate), F(DirectDrawEnumerateA) };
+W static u32 AMGetErrorTextA(u32 hr, char *to, u32 n) { (void)hr; if (n) *to = 0; return 0; }
+struct fn quartz_fns[1] = { F(AMGetErrorTextA) };
+struct fn ddraw_fns[3] = { F(DirectDrawEnumerateExA), F(DirectDrawCreate), F(DirectDrawEnumerateA) };
 struct fn dsound_fns[4] = { F(DirectSoundCreate), F(DirectSoundEnumerateA), { "#1", DirectSoundCreate }, { "#2", DirectSoundEnumerateA } };
 struct fn dinput_fns[1] = { F(DirectInputCreateA) };
 
-/* ---- WSOCK32, by number: there is no network for Windows programs yet, and it says so at the start ------------- */
+/* ---- WSOCK32, by number and name: there is no network for Windows programs yet, and it says so at the start ------------- */
 W static u32 ws_start(u32 v, void *d) { (void)v, (void)d; return 10091; }      /* WSASYSNOTREADY */
 W static u32 ws_error(void) { return 10093; }                                   /* WSANOTINITIALISED */
 W static u32 ws_down(void) { return INVALID; }
@@ -815,5 +851,12 @@ struct fn wsock32_fns[] = {
 	{ "#11", ws1z }, { "#12", ws3 }, { "#13", ws2 }, { "#14", swap32 }, { "#15", swap16 }, { "#16", ws4 }, { "#17", ws6 }, { "#18", ws5 }, { "#19", ws4 }, { "#20", ws6 },
 	{ "#21", ws5 }, { "#22", ws2 }, { "#23", ws3 }, { "#51", ws3 }, { "#52", ws1z }, { "#57", ws2 }, { "#101", ws4 }, { "#111", ws_error }, { "#115", ws_start },
 	{ "#116", ws_down }, { "#151", ws2z },
+	/* and by name */
+	{ "accept", ws3 }, { "bind", ws3 }, { "closesocket", ws1 }, { "connect", ws3 }, { "getpeername", ws3 }, { "getsockname", ws3 },
+	{ "getsockopt", ws5 }, { "htonl", swap32 }, { "htons", swap16 }, { "inet_addr", ws1 }, { "inet_ntoa", ws1z }, { "ioctlsocket", ws3 },
+	{ "listen", ws2 }, { "ntohl", swap32 }, { "ntohs", swap16 }, { "recv", ws4 }, { "recvfrom", ws6 }, { "select", ws5 },
+	{ "send", ws4 }, { "sendto", ws6 }, { "setsockopt", ws5 }, { "shutdown", ws2 }, { "socket", ws3 }, { "gethostbyaddr", ws3 },
+	{ "gethostbyname", ws1z }, { "gethostname", ws2 }, { "WSAAsyncSelect", ws4 }, { "WSAGetLastError", ws_error }, { "WSAStartup", ws_start }, { "WSACleanup", ws_down },
+	{ "__WSAFDIsSet", ws2z },
 };
 const int wsock32_n = sizeof wsock32_fns / sizeof *wsock32_fns;

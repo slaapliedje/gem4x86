@@ -5,7 +5,7 @@
 
 #include <tos/types.h>
 
-#define TOSX_VERSION "0.4"
+#define TOSX_VERSION "0.4.1"
 
 void arch_init(void);
 void arch_report(void);                /* boot word "report": what this machine has, to C:\\HWINFO.TXT */

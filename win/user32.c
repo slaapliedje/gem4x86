@@ -873,6 +873,8 @@ W static u32 DispatchMessageA(const struct msg *m)
 	}
 	return send(w, m->msg, m->wp, m->lp);
 }
+void film_tell(u32 h, u32 msg, u32 lp);
+void film_tell(u32 h, u32 msg, u32 lp) { post(h, msg, 0, lp); }
 W static u32 PostMessageA(u32 h, u32 msg, u32 wp, u32 lp) { post(h, msg, wp, lp); return 1; }
 W static void PostQuitMessage(int code) { quitting = teb->tid; quit_code = code; }
 W static u32 SendMessageA(u32 h, u32 msg, u32 wp, u32 lp) { return send(wnd_get(h), msg, wp, lp); }
@@ -1506,6 +1508,13 @@ W static u32 AdjustWindowRect(struct rect *r, u32 style, u32 menu)
 	r->l -= i.l, r->t -= i.t, r->r += i.r, r->b += i.b;
 	return 1;
 }
+W static u32 GetDoubleClickTime(void) { return 500; }
+W static u32 GetKeyState(int k);
+W static u32 GetKeyboardState(u8 *to) { for (int k = 0; k < 256; k++) { u32 v = GetKeyState(k); to[k] = (u8)((v & 0x8000 ? 0x80 : 0) | (v & 1)); } return 1; }
+W static u32 TranslateMDISysAccel(u32 h, void *m) { (void)h, (void)m; return 0; }
+W static u32 GetCursor(void) { return 0; }
+W static u32 DefFrameProcA(u32 h, u32 client_, u32 m, u32 w, u32 l) { (void)client_; return DefWindowProcA(h, m, w, l); }
+W static u32 AdjustWindowRectEx(struct rect *r, u32 style, u32 menu, u32 ex) { (void)ex; return AdjustWindowRect(r, style, menu); }
 W static u32 ClientToScreen(u32 h, s32 *p) { struct wnd *w = wnd_get(h); int x, y; if (w) origin(w, &x, &y, 1), p[0] += x, p[1] += y; return 1; }
 W static u32 ScreenToClient(u32 h, s32 *p) { struct wnd *w = wnd_get(h); int x, y; if (w) origin(w, &x, &y, 1), p[0] -= x, p[1] -= y; return 1; }
 W static u32 BeginPaint(u32 h, u32 *ps)
@@ -1516,7 +1525,7 @@ W static u32 BeginPaint(u32 h, u32 *ps)
 	return ps[0] = paint_begin(w, (struct rect *)(void *)(ps + 2));
 }
 W static u32 EndPaint(u32 h, const u32 *ps) { (void)h; paint_end(ps[0]); return 1; }
-W static u32 GetDC(u32 h)
+static u32 get_dc(u32 h)
 {
 	static struct surf none;
 	static u16 px[16];
@@ -1525,6 +1534,43 @@ W static u32 GetDC(u32 h)
 	if (w) return client_dc(w);
 	none.w = 16, none.h = 1, none.px = px;
 	return dc_new(&none, 0, 0, NULL);
+}
+W static u32 GetDC(u32 h)
+{
+	u32 r = get_dc(h);
+	struct dc *d = dc_get(r);
+	if (d)
+		d->wnd = h;
+	return r;
+}
+W static u32 WindowFromDC(u32 h) { struct dc *d = dc_get(h); return d ? d->wnd : 0; }
+
+/* The screen's modes, for OpenGL games that go to full screen (GLQuake): the 3dfx card changes the mode itself, when Glide opens. */
+static const u16 modes[3][2] = { { 640, 480 }, { 800, 600 }, { 1024, 768 } };
+W static u32 EnumDisplaySettingsA(const char *dev, u32 n, u8 *m)       /* a DEVMODE */
+{
+	(void)dev;
+	if (n < 0xFFFFFFFEu && n >= 3)
+		return 0;
+	u32 w = n < 3 ? modes[n][0] : (u32)screen_w, h = n < 3 ? modes[n][1] : (u32)screen_h;
+	memcpy(m + 40, &(u32){ 0x40000 | 0x80000 | 0x100000 | 0x400000 }, 4);
+	memcpy(m + 104, &(u32){ 16 }, 4), memcpy(m + 108, &w, 4), memcpy(m + 112, &h, 4), memset(m + 116, 0, 4), memcpy(m + 120, &(u32){ 60 }, 4);
+	return 1;
+}
+W static u32 ChangeDisplaySettingsA(const u8 *m, u32 how)      /* 0: done; -2: no such mode */
+{
+	u32 fields, v[3];
+	(void)how;
+	if (!m)
+		return 0;
+	memcpy(&fields, m + 40, 4), memcpy(v, m + 104, 12);
+	if ((fields & 0x40000) && v[0] != 16)
+		return (u32)-2;
+	if (fields & 0x80000)
+		for (int i = 0; modes[i][0] != v[1] || modes[i][1] != v[2]; i++)
+			if (i == 2)
+				return (u32)-2;
+	return 0;
 }
 W static u32 ReleaseDC(u32 h, u32 dc) { (void)h; dc_free(dc); return 1; }
 W static u32 GetWindowLongA(u32 h, int i)
@@ -2092,7 +2138,7 @@ struct fn user32_fns[] = {
 	F(MapWindowPoints), F(SetCursorPos), F(ShowCursor), F(SetActiveWindow), F(SystemParametersInfoA), { "RegisterHotKey", ok4 }, { "UnregisterHotKey", ok2 }, { "GetMenu", no1 },
 	{ "SetMenu", ok2 }, { "DrawMenuBar", ok1w }, { "DeleteMenu", ok3 }, { "AppendMenuA", ok4 }, F(PostThreadMessageA), F(MsgWaitForMultipleObjects), F(wsprintfA), F(wvsprintfA), F(GetKeyboardType), { "WaitForInputIdle", WaitForInputIdle }, F(RegisterClassExA),
 	F(GetClassInfoExA), F(CreateWindowExA), F(DestroyWindow), F(ShowWindow), F(UpdateWindow), F(MoveWindow), F(SetWindowPos), F(InvalidateRect), F(GetUpdateRect), F(GetClientRect),
-	F(GetWindowRect), F(AdjustWindowRect), F(ClientToScreen), F(ScreenToClient), F(BeginPaint), F(EndPaint), F(GetDC), F(ReleaseDC), F(GetWindowLongA), F(SetWindowLongA),
+	F(GetWindowRect), F(AdjustWindowRect), F(AdjustWindowRectEx), F(GetDoubleClickTime), F(GetKeyboardState), F(TranslateMDISysAccel), F(GetCursor), F(DefFrameProcA), F(WindowFromDC), F(EnumDisplaySettingsA), F(ChangeDisplaySettingsA), F(ClientToScreen), F(ScreenToClient), F(BeginPaint), F(EndPaint), F(GetDC), F(ReleaseDC), F(GetWindowLongA), F(SetWindowLongA),
 	F(GetClassLongA), F(SetClassLongA), F(GetDlgItem), F(EnumChildWindows), F(EnableWindow), F(SetFocus), F(GetFocus), F(GetActiveWindow), F(SetForegroundWindow), F(GetDesktopWindow),
 	F(SetCapture), F(ReleaseCapture), F(GetCapture), F(GetParent), F(IsWindow), F(GetCursorPos), F(GetKeyState), F(GetSystemMetrics), F(LoadIconA), F(LoadCursorA), F(LoadBitmapA), F(GetClassInfoA), F(LoadImageA), F(SetWindowRgn), F(InflateRect), F(FrameRect),
 	F(SetCursor), F(GetIconInfo), F(DrawIcon), F(DrawFocusRect), F(FillRect), F(DrawTextA), F(DrawTextExA), F(DrawEdge), F(DrawFrameControl), F(GetSysColor), F(GetSysColorBrush), F(SetWindowTextA),

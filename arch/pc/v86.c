@@ -19,6 +19,7 @@
 #include <tos/kstring.h>
 #include <tos/vm86.h>
 #include "cpu.h"
+#include "io.h"
 
 int x86_curpid(void);
 void mp_sync(void);
@@ -51,7 +52,8 @@ struct slot {
 static struct slot slots[NVM];
 static struct { int pid; ULONG v, p[4]; } ems[NVM];     /* where a runner has its expanded memory (X_VMEMS) */
 static ULONG dirs[NVM][2][1024] __attribute__((aligned(4096)));
-static ULONG ldts[NVM][VM_NLDT][2] __attribute__((aligned(8)));
+static ULONG ldts[NVM][VM_NLDT][2] __attribute__((aligned(4096)));      /* (whole pages: see v86_tables) */
+static int own = -1, own_open = -1;     /* the slot whose program changes its table itself; the entry that is being written */
 
 static void frame(ULONG *t, ULONG mem, int pid)         /* so in its program's first megabyte */
 {
@@ -84,6 +86,12 @@ void v86_ended(int pid)
 			slots[i].pid = 0;
 			v86_unlimit(i);
 			memset(ldts[i], 0, sizeof ldts[i]);
+			if (own == i) {
+				own = own_open = -1;
+				slots[i].vga = ~0u;     /* the next one there gets a page table of its own */
+				arch_prot((ULONG)(uintptr_t)ldts[i], sizeof ldts[i], 0);
+				arch_tlbflush();
+			}
 			mpu_quiet();
 			fm_quiet();
 		}
@@ -96,10 +104,65 @@ static void set_cr3(const ULONG *d) { __asm__ volatile("mov %0, %%cr3" : : "r"(d
  * directory, so it reaches its megabyte and whatever memory the runner may use. Every
  * instruction that needs ring 0, INT included, traps and is the runner's. */
 
+/* A program that looks for its own table (SGDT, SLDT: any may ask) to change segments there itself, as Ultima VIII does all the
+ * time. It may read the table, and the kernel's GDT, which leads there. A write traps: it is let through alone, with a single step,
+ * and then looked at, since Ultima VIII gives itself ring 0 this way, by a call gate. It gets the same without the ring: a gate
+ * to code of ring 3 is a plain far call, and what its code does there traps as ever. One program at a time, until it ends. */
+static ULONG own_raw[VM_NLDT][2];       /* the table as the program wrote it */
+
+static void own_clean(ULONG n)          /* entry n, for the processor */
+{
+	ULONG lo = own_raw[n][0], hi = own_raw[n][1];
+	if (hi & 0x8000) {
+		if (hi & 0x1000)
+			hi = (hi & 0xFFDFFFFFu) | 0x6000;       /* a segment: ring 3's */
+		else if ((hi >> 8 & 7) == 4 && (lo >> 16 & 4))
+			hi |= 0x6000;                           /* a call gate to a segment of its own */
+		else
+			hi &= ~0x8000u;                         /* nothing else */
+	}
+	ldts[own][n][0] = lo;
+	ldts[own][n][1] = hi;
+}
+
+static void own_pages(ULONG rights)     /* for the program: the first 4 MB have a page table of its own */
+{
+	ULONG *t = dirs[own][1], l = (ULONG)(uintptr_t)ldts[own];
+	for (ULONG i = l >> 12; i < (l + sizeof ldts[0]) >> 12; i++)
+		t[i] = (t[i] & ~7u) | rights;
+}
+
+static void own_map(void)
+{
+	struct __attribute__((packed)) { UWORD limit; ULONG base; } g;
+	__asm__ volatile("sgdt %0" : "=m"(g));
+	ULONG *t = dirs[own][1];
+	for (ULONG i = g.base >> 12; i <= (g.base + g.limit) >> 12; i++)
+		t[i] = (t[i] & ~7u) | 5;
+	own_pages(5);
+}
+
+static LONG v86_tables(struct slot *s)
+{
+	ULONG l = (ULONG)(uintptr_t)ldts[s - slots];
+	if (own >= 0 || l >= 0x400000 - sizeof ldts[0])
+		return -1;
+	ULONG f = arch_irq_save();
+	own = (int)(s - slots);
+	memcpy(own_raw, ldts[own], sizeof own_raw);
+	own_map();
+	arch_prot(l, sizeof ldts[0], 1);        /* the runner reads it, too */
+	arch_tlbflush();
+	arch_irq_restore(f);
+	return (LONG)l;
+}
+
 LONG v86_ldt(ULONG n, ULONG lo, ULONG hi);
 LONG v86_ldt(ULONG n, ULONG lo, ULONG hi)       /* X_VMLDT */
 {
 	struct slot *s = mine();
+	if (s && n == ~0u)
+		return v86_tables(s);
 	if (!s || n >= VM_NLDT)
 		return -1;
 	if (lo | hi)
@@ -107,6 +170,10 @@ LONG v86_ldt(ULONG n, ULONG lo, ULONG hi)       /* X_VMLDT */
 	ULONG f = arch_irq_save();
 	ldts[s - slots][n][0] = lo;
 	ldts[s - slots][n][1] = hi;
+	if (own == s - slots) {
+		own_raw[n][0] = lo;
+		own_raw[n][1] = hi;
+	}
 	arch_irq_restore(f);
 	return 0;
 }
@@ -121,7 +188,7 @@ static ULONG good(const struct slot *s, ULONG sel, int what)    /* 0 data, 1 cod
 	if ((sel & ~3u) == 0x40 && !what)
 		return sel;
 	const ULONG *d = ldts[s - slots][sel >> 3 & (VM_NLDT - 1)];
-	if ((sel & 7) != 7 || sel >> 3 >= VM_NLDT || !(d[1] & 0x8000))
+	if ((what ? (sel & 7) != 7 : !(sel & 4)) || sel >> 3 >= VM_NLDT || !(d[1] & 0x8000))
 		return 0;
 	bool code = d[1] & 0x800, rw = d[1] & 0x200;
 	if (what == 1 ? !code || (d[1] & 0x400) : what == 2 ? code || !rw : code && !rw)
@@ -183,6 +250,7 @@ static ULONG tsc(void) { ULONG lo; __asm__ volatile("rdtsc" : "=a"(lo) : : "edx"
 
 static ULONG out_c, out_t;              /* when the program was interrupted, by both clocks */
 
+static ULONG card_time = 256;                /* of 1024: how much of the time counts while a program works on the card */
 static ULONG steps = 4000;               /* so many single steps a millisecond, at most: found out below */
 
 static ULONG fastest(void)              /* of this processor, about: with a bit of everything games do */
@@ -257,6 +325,18 @@ static void limits(struct slot *s, struct lim *l)       /* the speed was changed
 				m /= 3;
 			else                            /* and games' code is slower than fastest()'s: Wing Commander's opening, beside DOSBox's */
 				m = m / 5 * 2;
+			if (cycles) {                   /* one access in four instructions, say: how long do they take without it? */
+				ULONG some = 4 * 1193 * cycles / (m / 1024 + 1), one = ~0u;     /* cycles for four, times 1024 */
+				for (int i = 0; i < 4; i++) {
+					ULONG t = tsc();
+					(void)inb(0x3CC);
+					t = tsc() - t;
+					if (t < one)
+						one = t;
+				}
+				card_time = some / (some / 1024 + one + 1);
+				card_time = card_time < 1 ? 1 : card_time > 256 ? 256 : card_time;
+			}
 			ULONG on = v >= m ? 1193 : v < 1000000 ? 1193 * v / m : 1193 / 2;
 			l->on = on < 36 ? 36 : on;      /* 30 microseconds, or a part of the millisecond: shorter, and it only warms up */
 			l->ratio = m / (v / 16 + 1);    /* 16 times what the pause and it are to be together */
@@ -345,21 +425,21 @@ turns:
 /* The time goes by the processor's speed, but a port or the graphics card's memory takes as long as hundreds of
  * instructions, and a game that sets all colours or copies a picture would wait for ever. Where it was interrupted tells
  * what it was doing, more often than not: the interrupt comes when the slow instruction is through. */
-static ULONG stalls(const struct vm86 *u, const struct regs *r)         /* sixteenths of the time that count */
+static ULONG stalls(const struct vm86 *u, const struct regs *r, ULONG ds, ULONG es)         /* how much of the time counts, of 1024 */
 {
 	const UBYTE *q = (const UBYTE *)(uintptr_t)(u->mem + ((((r->cs & 0xFFFF) << 4) + (r->eip & 0xFFFF)) & 0xFFFFF));
 	if ((r->eip & 0xFFFF) >= 2 && ((q[-1] >= 0xEC && q[-1] <= 0xEF) || (q[-2] >= 0xE4 && q[-2] <= 0xE7)))
 		/* Who waits for the retrace is to see it: it is there for 64 us, and a pause of a millisecond would miss it. */
-		return q[-1] >= 0xEC && q[-1] <= 0xED && (r->edx & 0xFFFF) == 0x3DA ? 0 : 1;    /* after IN or OUT */
+		return q[-1] >= 0xEC && q[-1] <= 0xED && (r->edx & 0xFFFF) == 0x3DA ? 0 : card_time < 64 ? card_time : 64;    /* after IN or OUT */
 	const UBYTE *p = q;
 	if (*p == 0x26 || *p == 0x2E || *p == 0x66)
 		p++;
-	bool rep = *p == 0xF3 || *p == 0xF2, card = r->es >= 0xA000 && r->es < 0xC000;
+	bool rep = *p == 0xF3 || *p == 0xF2, vga = es >= 0xA000 && es < 0xC000;
 	if (rep && (p[1] & 0xFC) == 0x6C)
-		return 1;                               /* within REP INS or OUTS */
-	if (rep && card && (p[1] & 0xF4) == 0xA4)
-		return 1;                               /* within REP MOVS or STOS to the card */
-	return card || (r->ds >= 0xA000 && r->ds < 0xC000) ? 4 : 16;
+		return card_time < 64 ? card_time : 64;           /* within REP INS or OUTS */
+	if (rep && vga && (p[1] & 0xF4) == 0xA4)
+		return card_time < 64 ? card_time : 64;           /* within REP MOVS or STOS to the card */
+	return vga || (ds >= 0xA000 && ds < 0xC000) ? card_time : 1024;
 }
 
 void v86_out(void);
@@ -369,6 +449,45 @@ void v86_out(void)                      /* first of all: what comes now is not i
 		out_c = tsc();
 	else
 		out_t = now();
+}
+
+/* A write to its table: true if the program can go on. */
+bool v86_table(struct regs *r);
+bool v86_table(struct regs *r)
+{
+	if (own < 0 || (r->eflags & VM) || mine() != &slots[own])
+		return false;
+	if (own_open >= 0) {                    /* it is done, or something came up */
+		for (int n = own_open; n < own_open + 2 && n < VM_NLDT; n++) {
+			memcpy(own_raw[n], ldts[own][n], 8);
+			own_clean((ULONG)n);
+		}
+		own_open = -1;
+		own_pages(5);
+		set_cr3(dirs[own][0]);
+		r->eflags &= ~0x100u;
+		if (r->vec == 1) {              /* a register with a segment that is no longer one would trap in the kernel */
+			r->ds = good(&slots[own], r->ds, 0);
+			r->es = good(&slots[own], r->es, 0);
+			r->fs = good(&slots[own], r->fs, 0);
+			r->gs = good(&slots[own], r->gs, 0);
+			return true;
+		}
+		return false;
+	}
+	if (r->vec != 14 || (r->err & 7) != 7)
+		return false;
+	ULONG a, l = (ULONG)(uintptr_t)ldts[own];
+	__asm__ volatile("mov %%cr2, %0" : "=r"(a));
+	if (a < l || a >= l + sizeof ldts[0])
+		return false;
+	own_open = (int)((a - l) >> 3);
+	for (int n = own_open; n < own_open + 2 && n < VM_NLDT; n++)
+		memcpy(ldts[own][n], own_raw[n], 8);
+	own_pages(7);
+	set_cr3(dirs[own][0]);
+	r->eflags |= 0x100;
+	return true;
 }
 
 bool v86_step(struct regs *r);
@@ -438,6 +557,8 @@ LONG v86_enter(struct regs *r, struct vm86 *u)
 		for (ULONG i = 0; i < 1024; i++)
 			t[i] = i < 256 + 16 ? (u->mem + (i & 255) * 4096) | 7 : low[i] & ~4u;
 		frame(t, u->mem, s->pid);
+		if (own == s - slots)
+			own_map();
 		s->vga = u->vga;
 		if (u->vga) {
 			for (ULONG i = 0xA0; i < 0xC0; i++)
@@ -798,7 +919,7 @@ _Noreturn void v86_trap(struct regs *r, bool tick)
 				d -= some - some / 16;
 			}
 			else if (d > 1024 && (r->eflags & VM))
-				d = d / 16 * stalls(s->u, r);
+				d = d < 0x3FFFFF ? d * stalls(s->u, r, f->ds & 0xFFFF, f->es & 0xFFFF) / 1024 : d / 1024 * stalls(s->u, r, f->ds & 0xFFFF, f->es & 0xFFFF);
 			l->own += d;
 			l->used = l->own / cycles;
 		} else

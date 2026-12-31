@@ -8,8 +8,9 @@ None of these programs comes with gem4x86.
 
 ## Windows
 
-Very young: more than 500 functions of Windows 98, and as much of DirectX (DirectDraw, DirectSound, DirectInput) as the games below
-need. No Direct3D: 3D graphics are 3dfx's, or drawn by the game itself. No networking for games.
+Very young: more than 500 functions of Windows 98, and as much of DirectX (DirectDraw, DirectSound, DirectInput, and
+DirectShow for MPEG-1 films) as the games below need. No Direct3D: 3D graphics are 3dfx's, or drawn by the game itself. OpenGL only
+where a game brings its own driver for 3dfx cards, as GLQuake does. No networking for games.
 
 | Program | On | |
 |---|---|---|
@@ -17,13 +18,15 @@ need. No Direct3D: 3D graphics are 3dfx's, or drawn by the game itself. No netwo
 | Unreal Tournament, version 436 | the same | Epic's patch installs over it, and plays, without the CD |
 | Myth: The Fallen Lords | the same | Installs from its original CD and plays its tutorial, with 3dfx graphics and sound, 27 pictures a second. Nothing beyond the tutorial has been tried |
 | Myth II: Soulblighter, version 1.3 | the same | Installs from its original CD ("Large"), with 3dfx graphics at 640 x 480, 800 x 600 and 1024 x 768, and sound. It starts with software graphics: choose the Voodoo 3 in its Preferences. Only looked around in, not played through. In an emulator it starts with 128 MB |
+| Quake (GLQuake, from GOG) | AMD K6-III+ with a Voodoo 3 | Plays, with 3dfx graphics and sound: 56 pictures a second at 640 x 480 in its own test (`timedemo demo1`). No multiplayer |
+| Ultima IX (from GOG) | the same | Its opening film plays, and the Avatar walks around his house, but with only 8 to 9 pictures a second. Nothing beyond that has been tried. It needs about 256 MB |
 
 Not tried or not there: multiplayer, other Windows games. Ctrl+Alt+Del ends a game that has the whole screen.
 
-Two things are needed that are not in the image:
+For 3dfx graphics two things are needed that are not in the image:
 
 - **3dfx's library for the Voodoo 3,** `GLIDE2X.DLL`, from [voodoo3-gem4x86](https://github.com/slaapliedje/voodoo3-gem4x86/releases): it goes into
-  `C:\WINDOWS\SYSTEM`. It has a licence of its own.
+  `C:\WINDOWS\SYSTEM`. It has a licence of its own. GLQuake needs version 0.4.1 of it.
 - **Microsoft's C library** (`MSVCRT.DLL`), which Windows had and many programs bring along. gem4x86 keeps it for the others when the
   first one does.
 
@@ -34,7 +37,7 @@ A game like this needs a lot of memory. We have only tried it with 384 MB.
 How to set their speed, the joystick and the network: [games.md](games.md). More than 100 games from GOG have been started, most of
 them for a minute by a script: see the [compatibility list](https://slaapliedje.github.io/gem4x86-compatibility/). Besides those:
 
-Doom (with sound, also on a Gravis UltraSound), Commander Keen, several Ultimas, Wing Commander, Tomb Raider with 3dfx graphics (with
+Doom (with sound, also on a Gravis UltraSound), Commander Keen, Ultima I to VIII (VII and VIII as far as into the game, none to its end), Wing Commander, Tomb Raider with 3dfx graphics (with
 `GLIDE2X.OVL` from the same place), RetroWP, GACS and OpenUA.
 
 ## Atari ST: applications

@@ -136,7 +136,7 @@ HANDLE dc_new(struct surf *s, int ox, int oy, const struct rect *clip)
 	struct rect all = { 0, 0, s->w, s->h };
 	for (u32 i = 1; i < 64; i++)
 		if (!dcs[i].s) {
-			dcs[i] = (struct dc){ s, ox, oy, all, 0, 0xFFFFFF, 1, 0, 0, stock(13), stock(0), stock(7), 0, 0, { 0, 0, 0, 0 } };
+			dcs[i] = (struct dc){ s, ox, oy, all, 0, 0xFFFFFF, 1, 0, 0, stock(13), stock(0), stock(7), 0, 0, 0, { 0, 0, 0, 0 } };
 			if (clip)
 				rect_and(&dcs[i].clip, clip);
 			return DCBASE + i;
@@ -800,7 +800,27 @@ W static int GetDIBits(HANDLE dc, HANDLE h, u32 from, u32 lines, u8 *bits, u8 *i
 	}
 	return n;
 }
+/* OpenGL's part of GDI is the driver's own: OPENGL32.DLL, the one the game brings (3dfx's for GLQuake) */
+static u32 wgl(const char *name)
+{
+	for (struct module *m = modules; m; m = m->next) {
+		const char *b = strrchr(m->path, '\\');
+		if (!strcasecmp(b ? b + 1 : m->path, "OPENGL32.DLL"))
+			return proc_addr(m, name);
+	}
+	return 0;
+}
+W static u32 SwapBuffers(u32 dc) { u32 f = wgl("wglSwapBuffers"); return f ? ((u32 (W *)(u32))f)(dc) : 0; }
+W static u32 ChoosePixelFormat(u32 dc, const void *p) { u32 f = wgl("wglChoosePixelFormat"); return f ? ((u32 (W *)(u32, const void *))f)(dc, p) : 0; }
+W static u32 SetPixelFormat(u32 dc, u32 n, const void *p) { u32 f = wgl("wglSetPixelFormat"); return f ? ((u32 (W *)(u32, u32, const void *))f)(dc, n, p) : 0; }
+W static u32 GetPixelFormat(u32 dc) { u32 f = wgl("wglGetPixelFormat"); return f ? ((u32 (W *)(u32))f)(dc) : 0; }
+W static u32 DescribePixelFormat(u32 dc, u32 n, u32 size, void *p) { u32 f = wgl("wglDescribePixelFormat"); return f ? ((u32 (W *)(u32, u32, u32, void *))f)(dc, n, size, p) : 0; }
+
+W static u32 SetSystemPaletteUse(u32 dc, u32 n) { (void)dc, (void)n; return 1; }
+W static u32 GetDIBColorTable(u32 dc, u32 a, u32 n, void *to) { (void)dc, (void)a, (void)n, (void)to; return 0; }       /* (16 bits a pixel have none) */
+
 struct fn gdi32_fns[] = {
+	F(SetSystemPaletteUse), F(GetDIBColorTable), { "GetPaletteEntries", GetDIBColorTable }, F(SwapBuffers), F(ChoosePixelFormat), F(SetPixelFormat), F(GetPixelFormat), F(DescribePixelFormat),
 	F(GetDIBits),
 	F(SetPixel), F(ExcludeClipRect), { "DeleteMetaFile", meta1 }, { "PlayMetaFile", meta2 }, { "SetMetaFileBitsEx", meta2 }, { "SetMapMode", meta2 }, { "SetViewportExtEx", scale4 }, { "SetViewportOrgEx", scale4 }, { "SetWindowOrgEx", scale4 }, { "SetWindowExtEx", scale4 }, { "EnumFontsA", enum_fonts }, { "EnumFontFamiliesA", enum_fonts },
 	F(SaveDC), F(RestoreDC), F(CreateRectRgn), F(CreateRectRgnIndirect), F(SetRectRgn), F(GetRgnBox), F(SelectClipRgn), F(IntersectClipRect), F(GetClipBox), F(GetSystemPaletteEntries), F(GetSystemPaletteUse), F(GetNearestPaletteIndex), F(GetNearestColor), F(UnrealizeObject), F(SetBrushOrgEx),

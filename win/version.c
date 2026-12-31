@@ -204,6 +204,7 @@ W static void *MapViewOfFile(HANDLE h, u32 a, u32 hi, u32 off, u32 n)
 	(void)fail(8);
 	return NULL;
 }
+W static void *MapViewOfFileEx(HANDLE h, u32 a, u32 hi, u32 off, u32 n, void *at) { (void)at; return MapViewOfFile(h, a, hi, off, n); }
 W static u32 FlushViewOfFile(u8 *at, u32 n)
 {
 	(void)n;
@@ -279,6 +280,6 @@ W static u32 GlobalGetAtomNameA(u32 a, char *to, u32 n)
 	return (u32)strlen(to);
 }
 
-struct fn more_fns[] = { F(GlobalLock), F(GlobalUnlock), { "GlobalHandle", GlobalLock }, { "LocalLock", GlobalLock }, { "LocalUnlock", GlobalUnlock }, F(GlobalFlags),
+struct fn more_fns[] = { F(MapViewOfFileEx), F(GlobalLock), F(GlobalUnlock), { "GlobalHandle", GlobalLock }, { "LocalLock", GlobalLock }, { "LocalUnlock", GlobalUnlock }, F(GlobalFlags),
 	F(GlobalAddAtomA), { "AddAtomA", GlobalAddAtomA }, F(GlobalFindAtomA), F(GlobalDeleteAtom), { "DeleteAtom", GlobalDeleteAtom }, F(GlobalGetAtomNameA), F(IsDebuggerPresent), F(CreateFileMappingA), F(OpenFileMappingA), F(MapViewOfFile), F(UnmapViewOfFile), F(FlushViewOfFile) };
 const int more_n = sizeof more_fns / sizeof *more_fns;

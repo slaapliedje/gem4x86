@@ -20,9 +20,7 @@
 #include <mint/basepage.h>
 #include <mint/ssystem.h>
 #include "rundos.h"
-#ifdef __arm__
-#include "cpu86.h"                      /* no virtual 8086 mode there: a processor in C */
-#endif
+#include "cpu86.h"                      /* a processor in C: where there is no virtual 8086 mode, and for flat real mode */
 
 long _stksize = 64 * 1024L;
 
@@ -57,6 +55,9 @@ void speed_set(const char *s)
 		speed_auto = 1;
 	else if (n && !strchr(n, '%'))
 		speed_want = (u32)atoi(n);
+	/* DOSBox's settings for 3D games: no speed the game wants, but the most that DOSBox can be asked for (Quake) */
+	if (!strncasecmp(s, "fixed", 5) && speed_want >= 50000)
+		speed_want = 0;
 }
 
 void speed_keep(const char *s)
@@ -268,6 +269,19 @@ static void instruction(void)
 	cpu.eip = ip & 0xFFFF;
 }
 
+/* An instruction for cpu86_flat: it makes segments of 4 GB, or uses them. (What else comes here: HLT, IN, OUT.) */
+int flat_real;                          /* dos.c: the program knows how to */
+static int flat_wants(void)
+{
+	const u8 *b = PTR(cpu.cs, cpu.eip);
+	if (!flat_real)
+		return 0;
+	for (int i = 0; i < 6; i++, b++)
+		if (*b != 0x66 && *b != 0x67 && *b != 0xF3 && *b != 0xF2 && (*b & 0xE7) != 0x26 && *b != 0x64 && *b != 0x65)
+			break;
+	return *b != 0xF4 && (*b & 0xFC) != 0x6C && (*b & 0xF4) != 0xE4;
+}
+
 void step(void)
 {
 	if (napped) {
@@ -290,6 +304,8 @@ void step(void)
 #else
 	long why = __x86_trap14((long)X_VM86, (long)&cpu);
 #endif
+	if (why == VM_INSN && !cpu.pm && flat_wants())
+		why = cpu86_flat(&cpu);
 	flip_after();
 	if (cpu.opln)
 		snd_after();

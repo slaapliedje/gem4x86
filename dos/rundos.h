@@ -77,6 +77,7 @@ u32 hz200(void);
 /* pcbios.c */
 void bios_init(void);
 int bios_service(int n);
+extern int flat_real;                   /* the program makes itself segments of 4 GB (cpu86_flat) */
 extern int in_bios;                     /* call_bios is running */
 void bios_fonts(void);                  /* after screen_init */
 int bios_irq(u32 raised);               /* the one that may come now, or -1 */
@@ -137,6 +138,7 @@ void snd_before(void);
 void snd_after(void);
 int snd_in(u32 p, u32 *v);
 int snd_out(u32 p, u32 v);
+void snd_irq(int n);                     /* the Sound Blaster's interrupt */
 void snd_speaker(int port61, u32 divisor);
 void snd_beep(int hz);
 void opl_init(u32 rate);
@@ -182,6 +184,10 @@ void xms_service(void);
 int ems_service(void);
 
 /* dpmi.c: protected mode */
+int dpmi_small(void);
+long mem_most(void);                    /* mem.c: TOS's memory: the largest piece, a piece of it, one back */
+long mem_take(long n);
+void mem_give(void *p);
 u8 *linear(u32 a);                      /* where a program's address is for us */
 void dpmi_enter(void);
 void dpmi_end(void);
