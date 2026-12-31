@@ -389,6 +389,10 @@ static bool setup(struct usbdev *d)               /* false: it didn't answer */
 		d->stays = true;
 		return true;
 	}
+	if (!running && usbaudio_start(d, c, n, id)) {  /* a sound card: usbaudio.c */
+		d->stays = true;
+		return true;
+	}
 	void (*done)(struct usbin *, int) = NULL;
 	int intf = 0;
 	bool disk = false, used = false;

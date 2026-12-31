@@ -508,7 +508,8 @@ void snd_open(void)
 	if (Getcookie(0x5F534E44L, &have) || !(have & 4) || __x86_trap14(128L) != 1)
 		return;                                 /* no card, or somebody has it */
 	(void)Getcookie(0x5F583836L, &x86);             /* _X86: the processor's family */
-	int fam = (int)(x86 & 0xFF), pre = fam <= 4 ? 7 : fam == 5 && !fm ? 3 : 1;        /* (its music chip costs the most) */
+	/* (its music chip costs the most). No _X86: not a PC (gem4pi), where this runs as the host's own code, fast */
+	int fam = (int)(x86 & 0xFF), pre = !x86 ? 1 : fam <= 4 ? 7 : fam == 5 && !fm ? 3 : 1;
 	rate = 98340u / (u32)(pre + 1);
 	lead = rate / 40;
 	opl_init(rate);
