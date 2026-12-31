@@ -318,8 +318,10 @@ static LONG lend(LONG op, LONG arg)
 #include <tos/sensors.h>
 LONG sensors_get(struct sensors *s);    /* sensors.c */
 #include <tos/joy.h>
+void usb_work(void);
 bool joy_get(struct joy *j);            /* joy.c */
-extern struct joycal joy_cal;
+LONG joy_cal(bool set, struct joycal *c);
+LONG joy_all(ULONG op, int n, void *p);
 bool vmio_xbios(const LONG *a, LONG *r);
 bool vmio_xbios(const LONG *a, LONG *r)
 {
@@ -333,18 +335,31 @@ bool vmio_xbios(const LONG *a, LONG *r)
 		*r = sensors_get((struct sensors *)(uintptr_t)at);
 		return true;
 	case X_JOY:
-		if (at >= sv.membot && at <= sv.phystop - sizeof(struct joy) && ((struct joy *)(uintptr_t)at)->size >= (LONG)sizeof(struct joy))
-			*r = joy_get((struct joy *)(uintptr_t)at);
+		usb_work();                     /* a game may call nothing else, and wait for its pad to come back */
+		if (at >= sv.membot && at <= sv.phystop - JOY_SMALL) {
+			struct joy j = { .size = sizeof j }, *to = (struct joy *)(uintptr_t)at;
+			LONG size = to->size, n = size < (LONG)sizeof j ? size : (LONG)sizeof j;
+			if (size < JOY_SMALL || at > sv.phystop - (ULONG)n)
+				return true;
+			*r = joy_get(&j);
+			memcpy(to, &j, (size_t)n);              /* an older program has a smaller one */
+			to->size = size;
+		}
 		return true;
 	case X_JOYCAL:
-		if (at2 < sv.membot || at2 > sv.phystop - sizeof joy_cal || at > 1)
-			return true;
-		if (at)
-			joy_cal = *(struct joycal *)(uintptr_t)at2;
-		else
-			*(struct joycal *)(uintptr_t)at2 = joy_cal;
-		*r = 1;
+		if (at2 >= sv.membot && at2 <= sv.phystop - sizeof(struct joycal) && at <= 1)
+			*r = joy_cal(at == 1, (struct joycal *)(uintptr_t)at2);
 		return true;
+	case X_JOYS: {
+		static const UBYTE need[7] = { 0, sizeof(struct joyinfo), JOY_SMALL, 4, 4, sizeof(struct joyset), sizeof(struct joyset) };
+		ULONG p = (ULONG)a[3];
+		*r = -32;
+		if (at < 7 && (!at || (p >= sv.membot && p <= sv.phystop - need[at] && !(p & 3) &&
+		                       ((at != 1 && at != 2) || *(LONG *)(uintptr_t)p >= need[at]) &&
+		                       (at != 2 || p <= sv.phystop - sizeof(struct joy)))))
+			*r = joy_all(at, (int)at2, (void *)(uintptr_t)p);
+		return true;
+	}
 	case X_SCRLEND:
 		*r = lend((WORD)at, (LONG)at2);
 		return true;

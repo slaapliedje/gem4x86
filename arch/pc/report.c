@@ -254,4 +254,5 @@ void arch_report(void)
 	kprintf("report: C:\\HWINFO.TXT %s\n", bad || c < 0 ? "is not complete: the disk is full?" : "written");
 }
 
-void arch_work(void) { remote_work(); clock_work(); }
+void usb_work(void);
+void arch_work(void) { remote_work(); clock_work(); usb_work(); }

@@ -17,7 +17,7 @@ i386-tos-gcc -O2 -w -o $D/app/OPEN.PRG tests/cpanel/open.c -lgem > /dev/null || 
 export CORNER=low DEPTH=16 BOOT="mint xgem" WAIT=12
 fails=0
 say() { if [ "$1" = 0 ]; then echo "PASS cpanel $2"; else echo "FAIL cpanel $2"; fails=$((fails + 1)); fi; }
-ACC=$D/root WAV=$PWD/$D/s.wav timeout 200 python3 tests/gem68.py cpanel1 $D/app NONE.PRG wait:6 shot:l move:330,202 click:2 wait:3 move:223,343 click wait:2 \
+ACC=$D/root WAV=$PWD/$D/s.wav timeout 200 python3 tests/gem68.py cpanel1 $D/app NONE.PRG wait:9 shot:l move:330,202 click:2 wait:3 move:223,343 click wait:2 \
 	move:374,224 drag:330,224 wait:1 move:223,343 click wait:2 move:283,343 click wait:2 shot:a > /dev/null 2>&1
 [ "$(python3 -I -c "
 from PIL import Image
@@ -69,13 +69,29 @@ rm -f $D/root/CPX/*; cp build/cpanel/CPX/JOYSTICK.CPX $D/root/CPX/; printf '%s\r
 unset NET NETDEV; export BOOT="mint xgem movejoy"
 ACC=$D/root timeout 200 python3 tests/gem68.py cpanel-j $D/app NONE.PRG wait:4 move:330,202 click:2 wait:2 move:239,344 click wait:1 click wait:25 click wait:1 move:306,344 click wait:1 > /dev/null 2>&1
 mcopy -o -i build/test-m68k/gem/cpanel-j.img@@1048576 ::CPX/JOYSTICK.CFG $D/root/CPX/JOYSTICK.CFG 2>/dev/null
-[ "$(head -c 26 $D/root/CPX/JOYSTICK.CFG 2>/dev/null | xxd -p -c 99)" = 010070fe3efe38ff3efe1e00ecff0f00ddffe0017c01f0007c01 ]; say $? "a joystick is calibrated, and that is saved"
+[ "$(head -c 36 $D/root/CPX/JOYSTICK.CFG 2>/dev/null | xxd -p -c 99)" = 02000000000000000100000070fe3efe38ff3efe1e00ecff0f00ddffe0017c01f0007c01 ]; say $? "a joystick is calibrated, and that is saved"
 rest() { python3 -I -c "
 from PIL import Image
-im=Image.open('build/test-m68k/gem/$1-a.png').convert('RGB').crop((199,182,295,278)); p=[(x,y) for x in range(96) for y in range(96) if im.getpixel((x,y))==(255,0,0)]
+im=Image.open('build/test-m68k/gem/$1-a.png').convert('RGB').crop((199,185,292,278)); p=[(x,y) for x in range(93) for y in range(93) if im.getpixel((x,y))==(255,0,0)]
 print(sum(x for x,_ in p)//len(p), sum(y for _,y in p)//len(p))"; }
 ACC=$D/root timeout 200 python3 tests/gem68.py cpanel-k $D/app NONE.PRG wait:4 move:330,202 click:2 wait:2 move:430,300 shot:a > /dev/null 2>&1
 rm $D/root/CPX/JOYSTICK.CFG
 ACC=$D/root timeout 200 python3 tests/gem68.py cpanel-l $D/app NONE.PRG wait:4 move:330,202 click:2 wait:2 move:430,300 shot:a > /dev/null 2>&1
-a=$(rest cpanel-k) b=$(rest cpanel-l); echo "    at rest: $a, uncalibrated $b"; [ "$a" = "47 47" ] && [ "$b" != "$a" ]; say $? "after a restart it still is"
+a=$(rest cpanel-k) b=$(rest cpanel-l); echo "    at rest: $a, uncalibrated $b"; [ "$a" = "46 46" ] && [ "$b" != "$a" ]; say $? "after a restart it still is"
+# two of them, the second by USB (QEMU's tablet passes for one): chosen in the list, which is saved; then its button
+QEMU_MORE="-device usb-ehci,id=u -device usb-tablet,bus=u.0" MOUSE=2 BOOT="mint xgem movejoy tabletjoy" ACC=$D/root timeout 200 python3 tests/gem68.py cpanel-m $D/app NONE.PRG wait:4 move:330,202 click:2 wait:2 \
+	move:300,176 click wait:1 move:300,190 click wait:2 move:306,344 click wait:1 mon:mouse_set@3 mon:mouse_button@1 wait:1 shot:a mon:mouse_button@0 > /dev/null 2>&1
+mcopy -o -i build/test-m68k/gem/cpanel-m.img@@1048576 ::CPX/JOYSTICK.CFG $D/two.cfg 2>/dev/null
+[ "$(head -c 12 $D/two.cfg 2>/dev/null | xxd -p)" = 020000000100270601002706 ] && python3 -I -c "
+import sys
+from PIL import Image
+im=Image.open('build/test-m68k/gem/cpanel-m-a.png').convert('RGB'); sys.exit(sum(im.getpixel((x,y))==(0,0,0) for x in range(358,374) for y in range(186,200))<120)"; say $? "of two controllers one is chosen, and shown"
+# a game pad has a form of its own (boot word movepad: it goes round): two sticks, two triggers, and two of thirteen buttons down
+BOOT="mint xgem movepad" ACC=$D/root timeout 200 python3 tests/gem68.py cpanel-p $D/app NONE.PRG wait:4 move:330,202 click:2 wait:2 move:430,310 shot:a > /dev/null 2>&1
+python3 -I -c "
+import sys
+from PIL import Image
+im=Image.open('build/test-m68k/gem/cpanel-p-a.png').convert('RGB'); red=lambda x0,y0,x1,y1: sum(im.getpixel((x,y))==(255,0,0) for x in range(x0,x1) for y in range(y0,y1))
+down=sum(sum(im.getpixel((x,y))==(0,0,0) for x in range(bx,bx+17) for y in range(by,by+13))>110 for bx,by in [(359+20*c,223+17*r) for r in range(3) for c in range(4)]+[(419,198)])
+print('    ',red(199,185,271,257),red(277,185,349,257),red(199,262,271,272)+red(277,262,349,272),down); sys.exit(not(30<red(199,185,271,257)<60 and 30<red(277,185,349,257)<60 and red(199,262,271,272)+red(277,262,349,272)>400 and down==2))"; say $? "a game pad is shown with both sticks, triggers and buttons"
 exit $((fails > 0))

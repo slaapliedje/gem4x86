@@ -54,6 +54,7 @@ In QEMU, with a card it has:
     NET=tulip tests/net.sh i386         # 19 checks: sizes, many connections, lost and late frames
     python3 tests/sound.py ac97         # records what it plays and measures the tones
     python3 tests/usb.py                # keyboards and mice on every controller
+    python3 tests/hotplug.py            # the same, plugged in and unplugged 40 times
     tests/fat.sh i386 sata              # a disk controller
 
 86Box emulates many more cards of the 1990s: write `build/gem4x86.img` to its disk and start with the word `serlog` for the log on

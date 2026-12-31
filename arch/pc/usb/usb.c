@@ -3,8 +3,9 @@
  * At start-up the controllers are taken over from the PC's BIOS, whose own
  * driver may have made these devices look like PS/2 ones until then, and the
  * devices that are plugged in are set up. After that the timer interrupt
- * looks for new reports 200 times a second. What is plugged in later is not
- * seen until the next start. Boot word "nousb": hands off, the BIOS goes on.
+ * looks for new reports 200 times a second. What is plugged in or unplugged later
+ * is noticed by usb_work, four times a second; only disks and network cards have to
+ * be there at the start. Boot word "nousb": hands off, the BIOS goes on.
  *
  * Devices are used in their boot protocol: fixed reports, no descriptors to
  * interpret. Every keyboard and mouse a PC's BIOS can use has it. Joysticks
@@ -22,10 +23,10 @@
 
 static struct usbhc *hcs[NHC];
 static int nhc;
-static struct usbdev devs[NDEV];
-static int ndev;
-static struct usbin ins[NIN];
-static int nin;
+static struct usbdev devs[NDEV];         /* hc NULL: free */
+static struct usbin ins[NIN];            /* dev NULL: free */
+static UBYTE *pages[NIN];                /* the bigger buffers of these; they stay with the place */
+static bool running;                     /* the start is over: usb_work looks after the ports */
 static UBYTE *scratch;                  /* a page for the control transfers' data */
 
 void usb_wait(int ms)
@@ -38,6 +39,18 @@ void usb_wait(int ms)
 		__asm__ volatile("yield");
 #endif
 }
+
+/* The memory below 640 KB is short, and a pad may be plugged in a hundred times: pages are used again. */
+static void *spare;
+void *usb_page(void)
+{
+	void **p = spare;
+	if (!p)
+		return dma_alloc(4096);
+	spare = *p;
+	return memset(p, 0, 4096);
+}
+void usb_page_free(void *p) { *(void **)p = spare; spare = p; }
 
 void usb_add(struct usbhc *hc)
 {
@@ -57,6 +70,8 @@ int usb_request(struct usbdev *d, UBYTE type, UBYTE req, UWORD value, UWORD inde
 	const UBYTE s[8] = { type, req, (UBYTE)value, (UBYTE)(value >> 8), (UBYTE)index, (UBYTE)(index >> 8),
 	                     (UBYTE)len, (UBYTE)(len >> 8) };
 	int r = -1;
+	if (d->gone)
+		return -1;
 	for (int i = 0; i < 3 && r < 0; i++) {
 		if (len && data && !(type & 0x80))      /* going out */
 			memcpy(scratch, data, (size_t)len);
@@ -137,14 +152,105 @@ static void mouse(struct usbin *x, int len)
 }
 
 /* ---- devices ---------------------------------------------------------------------- */
-static void attach(struct usbhc *hc, struct usbdev *parent, int port, int speed);
+static bool attach(struct usbhc *hc, struct usbdev *parent, int port, int speed);
+static void drop(struct usbdev *d);
 
-static void hub(struct usbdev *d)
+static struct usbdev *at_port(const struct usbhc *hc, const struct usbdev *parent, int port)
+{
+	for (struct usbdev *d = devs; d < &devs[NDEV]; d++)
+		if (d->hc == hc && d->parent == parent && d->port == port && !d->gone)
+			return d;
+	return NULL;
+}
+
+static void root_port(struct usbhc *hc, int port)       /* something is there: start it. Some need a second try */
+{
+	for (int i = 0; i < 2; i++) {
+		int speed = hc->port_reset(hc, port);
+		if (speed < 0 || attach(hc, NULL, port, speed))
+			return;
+	}
+}
+
+static void hub_port(struct usbdev *d, int p, bool first)
+{
+	bool super = d->speed == USB_SUPER;
+	UBYTE st[4];
+	if (usb_request(d, 0xA3, 0, 0, (UWORD)p, st, 4) < 4)
+		return;
+	static const UBYTE clear[8] = { 16, 17, 18, 19, 20, 29, 25, 26 };       /* the last three: USB 3 */
+	for (int i = 0; i < (super ? 8 : 5); i++)
+		if (st[2] & 1 << i)
+			(void)usb_request(d, 0x23, 1, clear[i], (UWORD)p, NULL, 0);
+	bool there = st[0] & 1, changed = first || (st[2] & 1);
+	struct usbdev *old = at_port(d->hc, d, p);
+	if (old && (changed || !there))
+		drop(old);
+	if (!there || !changed)
+		return;
+	if (!first)
+		usb_wait(100);                          /* the plug settles */
+	for (int k = 0; k < 2; k++) {
+		if (usb_request(d, 0x23, 3, 4, (UWORD)p, NULL, 0) < 0)      /* reset */
+			return;
+		int i;
+		for (i = 0; i < 20; i++) {
+			usb_wait(10);
+			if (usb_request(d, 0xA3, 0, 0, (UWORD)p, st, 4) == 4 && !(st[0] & 0x10) && (st[0] & 2))
+				break;
+		}
+		(void)usb_request(d, 0x23, 1, 20, (UWORD)p, NULL, 0);       /* clear: reset done */
+		if (i == 20)
+			return;
+		usb_wait(20);
+		if (attach(d->hc, d, p, super ? USB_SUPER : st[1] & 2 ? USB_LOW : st[1] & 4 ? USB_HIGH : USB_FULL))
+			return;
+	}
+}
+
+static bool start_input(struct usbdev *d, const UBYTE *ep, void (*done)(struct usbin *, int), int size)
+{
+	int i;
+	for (i = 0; i < NIN && ins[i].dev; i++)
+		;
+	if (i == NIN)
+		return false;
+	struct usbin *x = &ins[i];
+	struct usbin n = { .dev = d, .ep = ep[2] & 15, .mps = (UWORD)((ep[4] | ep[5] << 8) & 0x7FF),
+	                   .interval = ep[6], .buf = scratch + 2048 + 64 * i, .done = done, .depth = 1 };
+	if (n.mps > 64)
+		n.mps = 64;
+	n.size = n.mps;
+	bool deep = done == gamepad_in;
+	if ((size > n.mps || deep) && !pages[i])
+		pages[i] = dma_alloc(4096);
+	if (size > n.mps) {
+		if (!pages[i] || size > 4096)
+			return false;
+		n.buf = pages[i];
+		n.size = (UWORD)size;
+	} else if (deep && pages[i]) {
+		n.depth = USB_DEEP;
+		n.buf = n.deep = pages[i];
+	}
+	*x = n;
+	if (d->hc->input(x) >= 0)
+		return true;
+	x->dev = NULL;
+	return false;
+}
+
+static void hub_change(struct usbin *x, int len)        /* one bit for each port; bit 0 is the hub itself */
+{
+	x->dev->changed |= (UWORD)((len > 0 ? x->buf[0] : 0) | (len > 1 ? x->buf[1] << 8 : 0));
+}
+
+static void hub(struct usbdev *d, const UBYTE *c, int n)
 {
 	UBYTE h[16];
 	bool super = d->speed == USB_SUPER;
-	int n = usb_request(d, 0xA0, 6, super ? 0x2A00 : 0x2900, 0, h, super ? 12 : 9);
-	if (n < 7 || d->depth >= 5)
+	int got = usb_request(d, 0xA0, 6, super ? 0x2A00 : 0x2900, 0, h, super ? 12 : 9);
+	if (got < 7 || d->depth >= 5)
 		return;
 	int ports = h[2] > 15 ? 15 : h[2];
 	if (d->hc->is_hub && d->hc->is_hub(d, ports, h[3] >> 5 & 3) < 0)
@@ -154,59 +260,113 @@ static void hub(struct usbdev *d)
 	for (int p = 1; p <= ports; p++)
 		(void)usb_request(d, 0x23, 3, 8, (UWORD)p, NULL, 0);        /* power on */
 	usb_wait(h[5] * 2 + 100);
-	for (int p = 1; p <= ports; p++) {
-		UBYTE st[4];
-		if (usb_request(d, 0xA3, 0, 0, (UWORD)p, st, 4) < 4 || !(st[0] & 1))
-			continue;
-		(void)usb_request(d, 0x23, 1, 16, (UWORD)p, NULL, 0);       /* clear: connection changed */
-		if (usb_request(d, 0x23, 3, 4, (UWORD)p, NULL, 0) < 0)      /* reset */
-			continue;
-		int i;
-		for (i = 0; i < 20; i++) {
-			usb_wait(10);
-			if (usb_request(d, 0xA3, 0, 0, (UWORD)p, st, 4) == 4 && !(st[0] & 0x10) && (st[0] & 2))
+	for (int p = 1; p <= ports; p++)
+		hub_port(d, p, true);
+	if (d->hc->input_stop)                          /* from now on it says itself when a port changes */
+		for (int i = 0; i + 1 < n && c[i] >= 2 && i + c[i] <= n; i += c[i])
+			if (c[i + 1] == 5 && c[i] >= 7 && (c[i + 2] & 0x80) && (c[i + 3] & 3) == 3) {
+				(void)start_input(d, c + i, hub_change, 0);
 				break;
-		}
-		(void)usb_request(d, 0x23, 1, 20, (UWORD)p, NULL, 0);       /* clear: reset done */
-		if (i == 20)
-			continue;
-		usb_wait(20);
-		attach(d->hc, d, p, super ? USB_SUPER : st[1] & 2 ? USB_LOW : st[1] & 4 ? USB_HIGH : USB_FULL);
-	}
+			}
 }
 
-static bool start_input(struct usbdev *d, const UBYTE *ep, void (*done)(struct usbin *, int), int size)
+/* Unplugged, and with a hub all that was behind it. */
+static void drop(struct usbdev *d)
 {
-	if (nin == NIN)
-		return false;
-	struct usbin *x = &ins[nin];
-	*x = (struct usbin){ .dev = d, .ep = ep[2] & 15, .mps = (UWORD)((ep[4] | ep[5] << 8) & 0x7FF),
-	                     .interval = ep[6], .buf = scratch + 2048 + 64 * nin, .done = done };
-	if (x->mps > 64)
-		x->mps = 64;
-	x->size = x->mps;
-	if (size > x->mps && !(x->buf = dma_alloc((ULONG)size)))
-		return false;
-	if (size > x->mps)
-		x->size = (UWORD)size;
-	nin++;
-	return d->hc->input(x) >= 0;
+	struct usbhc *hc = d->hc;
+	for (struct usbdev *e = devs; e < &devs[NDEV]; e++)
+		if (e->hc && e->parent == d && !e->gone)
+			drop(e);
+	kprintf("usb: %s port %d%s: unplugged\n", hc->name, d->port, d->parent ? " of a hub" : "");
+	for (struct usbin *x = ins; x < &ins[NIN]; x++) {
+		if (x->dev != d)
+			continue;
+		hc->input_stop(x);
+		static UBYTE none[8];
+		ULONG f = arch_irq_save();
+		x->buf = none;
+		if (x->done == keyboard)                /* what was held down is let go */
+			keyboard(x, 8);
+		else if (x->done == mouse)
+			bios_mouse(0, 0, 0);
+		x->dev = NULL;
+		arch_irq_restore(f);
+	}
+	gamepad_gone(d);
+	if (d->stays) {
+		d->gone = true;
+		return;
+	}
+	if (hc->close)
+		hc->close(d);
+	d->hc = NULL;
 }
 
-static void setup(struct usbdev *d)
+static bool may_wait(void)                      /* the clock must run on: with interrupts off usb_wait never ends */
+{
+#if defined(__x86_64__)
+	unsigned long long f;
+	__asm__ volatile("pushf; pop %0" : "=r"(f));
+	return f & 0x200;
+#elif defined(__i386__)
+	ULONG f;
+	__asm__ volatile("pushf; pop %0" : "=r"(f));
+	return f & 0x200;
+#else
+	return true;
+#endif
+}
+
+void usb_work(void)
+{
+	static bool inside;
+	static ULONG looked;
+	if (!running || inside || sv.hz_200 - looked < 50 || !may_wait())
+		return;
+	inside = true;
+	for (int i = 0; i < nhc; i++) {
+		struct usbhc *hc = hcs[i];
+		if (!hc->port_state || !hc->input_stop)
+			continue;
+		for (int port = 1; port <= hc->ports; port++) {
+			int st = hc->port_state(hc, port);
+			struct usbdev *old = at_port(hc, NULL, port);
+			if (old && st != 1)
+				drop(old);
+			if (st == 3) {
+				usb_wait(100);          /* the plug settles */
+				root_port(hc, port);
+			}
+		}
+	}
+	for (struct usbdev *d = devs; d < &devs[NDEV]; d++)
+		if (d->hc && !d->gone && d->changed) {
+			ULONG f = arch_irq_save();
+			UWORD c = d->changed;
+			d->changed = 0;
+			arch_irq_restore(f);
+			for (int p = 1; p < 16 && d->hc; p++)
+				if (c & 1 << p)
+					hub_port(d, p, false);
+		}
+	looked = sv.hz_200;
+	inside = false;
+}
+
+static bool setup(struct usbdev *d)               /* false: it didn't answer */
 {
 	UBYTE dd[18];
 	static UBYTE c[512];
 	int n = descriptor(d, 1, dd, 18);
 	if (n < 18) {
 		kprintf("usb: no description from %s port %d (%d)\n", d->hc->name, d->port, n);
-		return;
+		return false;
 	}
 	ULONG id = (ULONG)(dd[8] | dd[9] << 8) << 16 | dd[10] | (ULONG)dd[11] << 8;
 	n = descriptor(d, 2, c, 9);
 	if (n < 9) {
 		kprintf("usb: %04lx:%04lx does not say what it can do (%d)\n", id >> 16, id & 0xFFFF, n);
-		return;
+		return false;
 	}
 	int total = c[2] | c[3] << 8;
 	if (total > (int)sizeof c)
@@ -214,16 +374,21 @@ static void setup(struct usbdev *d)
 	n = descriptor(d, 2, c, total);
 	if (n < 9 || usb_request(d, 0, 9, c[5], 0, NULL, 0) < 0) {          /* SET_CONFIGURATION */
 		kprintf("usb: %04lx:%04lx can't be switched on\n", id >> 16, id & 0xFFFF);
-		return;
+		return false;
 	}
 	usb_wait(5);
 	if (dd[4] == 9) {
 		kprintf("usb: hub %04x:%04x\n", dd[8] | dd[9] << 8, dd[10] | dd[11] << 8);
-		hub(d);
-		return;
+		static UBYTE hc[256];                   /* c is used again for what is behind it */
+		int len = n > (int)sizeof hc ? (int)sizeof hc : n;
+		memcpy(hc, c, (size_t)len);
+		hub(d, hc, len);
+		return true;
 	}
-	if (usbnet_start(d, c, n, id))          /* a network card: usbnet.c */
-		return;
+	if (!running && usbnet_start(d, c, n, id)) {    /* a network card: usbnet.c */
+		d->stays = true;
+		return true;
+	}
 	void (*done)(struct usbin *, int) = NULL;
 	int intf = 0;
 	bool disk = false, used = false;
@@ -239,14 +404,27 @@ static void setup(struct usbdev *d)
 				kind = p[5];
 			done = p[3] || p[5] != 3 || p[6] != 1 ? NULL : p[7] == 1 ? keyboard : p[7] == 2 ? mouse : NULL;
 			/* not a boot keyboard or mouse: a joystick, perhaps (gamepad.c); an Xbox 360 pad is not HID */
-			pad = !p[3] && !done && p[5] == 3 ? 1 : !p[3] && p[5] == 0xFF && p[6] == 0x5D && p[7] == 1 ? -1 : 0;
+			pad = !p[3] && !done && p[5] == 3 ? 1 : !p[3] && p[5] == 0xFF && p[6] == 0x5D && p[7] == 1 ? PAD_360 :
+			      !p[3] && !p[2] && p[5] == 0xFF && p[6] == 0x47 && p[7] == 0xD0 ? PAD_GIP : 0;
 			/* a disk: SCSI commands, bulk-only; the first of its settings has it */
 			disk = !p[3] && p[5] == 8 && (p[6] == 6 || p[6] == 5 || p[6] == 2) && p[7] == 0x50;
 			in = out = NULL;
 		} else if (p[1] == 0x21 && p[0] >= 9 && pad > 0 && p[6] == 0x22) {
 			pad = p[7] | p[8] << 8;
+		} else if (p[1] == 5 && p[0] >= 7 && pad == PAD_GIP && (p[3] & 3) == 3) {
+			if (p[2] & 0x80)
+				in = p;
+			else
+				out = p;
+			if (in && out) {
+				if (gamepad_start(d, intf, pad, dd) && start_input(d, in, gamepad_in, 0)) {
+					gamepad_greet(d, out);
+					used = true;
+				}
+				pad = 0;
+			}
 		} else if (p[1] == 5 && p[0] >= 7 && pad && (p[2] & 0x80) && (p[3] & 3) == 3) {
-			if (pad != 1 && gamepad_start(d, intf, pad) && start_input(d, p, gamepad_in, 0))
+			if (pad != 1 && gamepad_start(d, intf, pad, dd) && start_input(d, p, gamepad_in, 0))
 				used = true;
 			pad = 0;
 		} else if (p[1] == 5 && p[0] >= 7 && disk && (p[3] & 3) == 2) {
@@ -255,7 +433,12 @@ static void setup(struct usbdev *d)
 			else
 				out = p;
 			if (in && out) {
-				usb_storage(d, intf, in, out);
+				if (running)
+					kprintf("usb: a disk: it can be used after the next start\n");
+				else {
+					d->stays = true;
+					usb_storage(d, intf, in, out);
+				}
 				disk = false;
 				used = true;
 			}
@@ -294,16 +477,59 @@ static void setup(struct usbdev *d)
 	}
 	if (!used)
 		kprintf("usb: %04lx:%04lx, class %02x, on %s: nothing for it here\n", id >> 16, id & 0xFFFF, kind, d->hc->name);
+	return true;
 }
 
-static void attach(struct usbhc *hc, struct usbdev *parent, int port, int speed)
+static bool answers(struct usbhc *hc, struct usbdev *d)
+{
+	static UBYTE last[NHC];
+	int h;
+	for (h = 0; h < nhc && hcs[h] != hc; h++)
+		;
+	if (hc->open(d) < 0)
+		return false;
+	UBYTE dd[8];
+	int got = -1;
+	for (int i = 0; i < 3 && got < 8; i++) {        /* some are not ready at once */
+		if (i)
+			usb_wait(100);
+		got = descriptor(d, 1, dd, 8);
+	}
+	if (got < 8) {
+		kprintf("usb: the device on %s port %d (speed %d) does not answer (%d)\n", hc->name, d->port, d->speed, got);
+		return false;
+	}
+	if (d->speed != USB_SUPER && dd[7] != d->mps0 && dd[7] >= 8) {
+		d->mps0 = dd[7];
+		if (hc->mps_changed && hc->mps_changed(d) < 0)
+			return false;
+	}
+	if (!d->addr) {
+		UBYTE a = last[h];
+		bool used;
+		do {                                            /* the next one that is free, round and round */
+			a = a % 127 + 1;
+			used = false;
+			for (int i = 0; i < NDEV; i++)
+				used |= devs[i].hc == hc && devs[i].addr == a;
+		} while (used);
+		last[h] = a;
+		if (usb_request(d, 0, 5, a, 0, NULL, 0) < 0)                /* SET_ADDRESS */
+			return false;
+		d->addr = a;
+		usb_wait(5);
+	}
+	return setup(d);
+}
+
+static bool attach(struct usbhc *hc, struct usbdev *parent, int port, int speed)
 {
 	static const UWORD first[4] = { 8, 8, 64, 512 };
-	static UBYTE next_addr[NHC];
-	int h;
-	if (ndev == NDEV)
-		return;
-	struct usbdev *d = &devs[ndev++];
+	struct usbdev *d;
+	for (d = devs; d < &devs[NDEV] && d->hc; d++)
+		;
+	if (d == &devs[NDEV])
+		return true;                                    /* no room: another try doesn't help */
 	*d = (struct usbdev){ .hc = hc, .parent = parent, .port = (UBYTE)port, .speed = (UBYTE)speed, .mps0 = first[speed],
 	                      .root_port = parent ? parent->root_port : (UBYTE)port,
 	                      .depth = parent ? (UBYTE)(parent->depth + 1) : 0 };
@@ -314,34 +540,24 @@ static void attach(struct usbhc *hc, struct usbdev *parent, int port, int speed)
 			d->tt_port = parent->speed == USB_HIGH ? (UBYTE)port : parent->tt_port;
 		}
 	}
-	for (h = 0; h < nhc && hcs[h] != hc; h++)
-		;
-	if (hc->open(d) < 0)
-		return;
-	UBYTE dd[8];
-	int got = -1;
-	for (int i = 0; i < 3 && got < 8; i++) {        /* some are not ready at once */
-		if (i)
-			usb_wait(100);
-		got = descriptor(d, 1, dd, 8);
-	}
-	if (got < 8) {
-		kprintf("usb: the device on %s port %d (speed %d) does not answer (%d)\n", hc->name, port, speed, got);
-		return;
-	}
-	if (speed != USB_SUPER && dd[7] != d->mps0 && dd[7] >= 8) {
-		d->mps0 = dd[7];
-		if (hc->mps_changed && hc->mps_changed(d) < 0)
-			return;
-	}
-	if (!d->addr) {
-		UBYTE a = ++next_addr[h];
-		if (usb_request(d, 0, 5, a, 0, NULL, 0) < 0)                /* SET_ADDRESS */
-			return;
-		d->addr = a;
-		usb_wait(5);
-	}
-	setup(d);
+	if (answers(hc, d))
+		return true;
+	if (hc->close && d->hcd)
+		hc->close(d);
+	d->hc = NULL;
+	return false;
+}
+
+/* The first look at the ports is over: usb_work looks for changes from now on, not at what is known already. */
+static void watch(void)
+{
+	for (int i = 0; i < nhc; i++)
+		for (int port = 1; hcs[i]->port_state && port <= hcs[i]->ports; port++) {
+			int st = hcs[i]->port_state(hcs[i], port);
+			if ((st & 1) && !at_port(hcs[i], NULL, port))   /* came meanwhile, or never answered */
+				root_port(hcs[i], port);
+		}
+	running = true;
 }
 
 #ifdef __arm__
@@ -354,11 +570,9 @@ void usb_init(void)
 	if (nhc)
 		usb_wait(600);                          /* the ports have power; some devices take their time */
 	for (int i = 0; i < nhc; i++)
-		for (int port = 1; port <= hcs[i]->ports; port++) {
-			int speed = hcs[i]->port_reset(hcs[i], port);
-			if (speed >= 0)
-				attach(hcs[i], NULL, port, speed);
-		}
+		for (int port = 1; port <= hcs[i]->ports; port++)
+			root_port(hcs[i], port);
+	watch();
 }
 #else
 void usb_init(void)
@@ -390,11 +604,9 @@ void usb_init(void)
 		if (k > 1 && from[k + 1] > from[k] && from[2] > from[1])
 			usb_wait(150);                  /* what the EHCI has given away settles */
 		for (int i = from[k]; i < from[k + 1]; i++)
-			for (int port = 1; port <= hcs[i]->ports; port++) {
-				int speed = hcs[i]->port_reset(hcs[i], port);
-				if (speed >= 0)
-					attach(hcs[i], NULL, port, speed);
-			}
+			for (int port = 1; port <= hcs[i]->ports; port++)
+				root_port(hcs[i], port);
 	}
+	watch();
 }
 #endif

@@ -15,7 +15,8 @@
 
 #define JOY 0x201
 bool joy_get(struct joy *j);
-bool usb_joy(struct joy *j);
+const char *usb_joy_name(int n, ULONG *id);      /* usb/gamepad.c */
+bool usb_joy_n(int n, struct joy *j);
 
 static struct joy now;
 static LONG middle[4];
@@ -146,13 +147,34 @@ static void look(void)                  /* what is there? */
 	kprintf("joystick: not understood: rests at %02x, %d clocks: %s\n", inb(JOY), n, s);
 }
 
-extern struct joycal joy_cal;
-struct joycal joy_cal;
+/* The calibrations, each for one kind of stick */
+#define NCAL 8
+static struct joyset cals[NCAL];
+static ULONG chosen;                    /* the id of the one games get; 0: the first */
 
-static void calibrate(struct joy *j)
+static struct joycal *cal_of(ULONG id, bool new_)
 {
-	for (int i = 0; i < 4; i++) {
-		int lo = joy_cal.low[i], mid = joy_cal.middle[i], hi = joy_cal.high[i], v = j->axis[i] - mid;
+	static int next;
+	for (int i = 0; i < NCAL; i++)
+		if (cals[i].id == id)
+			return &cals[i].cal;
+	if (!new_)
+		return NULL;
+	for (int i = 0; i < NCAL; i++)
+		if (!cals[i].id) {
+			cals[i].id = id;
+			return &cals[i].cal;
+		}
+	next = (next + 1) % NCAL;               /* all in use: one of the older */
+	cals[next].id = id;
+	return &cals[next].cal;
+}
+
+static void calibrate(struct joy *j, ULONG id)
+{
+	const struct joycal *c = cal_of(id, false);
+	for (int i = 0; c && i < 4; i++) {
+		int lo = c->low[i], mid = c->middle[i], hi = c->high[i], v = j->axis[i] - mid;
 		if (!(j->axes >> i & 1) || mid - lo < 32 || hi - mid < 32)
 			continue;
 		v = v < 0 ? v * 512 / (mid - lo) : v * 511 / (hi - mid);
@@ -162,7 +184,7 @@ static void calibrate(struct joy *j)
 	}
 }
 
-bool joy_get(struct joy *j)
+static bool port_get(struct joy *j)      /* the one at the game port, as it comes */
 {
 	static int bad;
 	ULONG t = sv.hz_200;
@@ -172,6 +194,11 @@ bool joy_get(struct joy *j)
 		static const short x[8] = { -400, 30, 30, 30, 480, 30, 30, 30 }, y[8] = { -20, -20, 380, -20, -20, -20, -450, -20 };
 		ULONG k = t < 8000 ? 1 : (t - 8000) / 200 % 8;
 		now = (struct joy){ .type = 2, .axes = 15, .axis = { x[k], y[k], x[k] / 2, y[k] }, .buttons = t < 8000 ? 0 : 1 << k & 0x155, .hat = (int)(t < 8000 ? 0 : k + 1) };
+	} else if (cmdline_has("movepad")) {    /* a pad: everything goes round, a second for each */
+		static const short x[4] = { -500, 200, 480, 0 }, y[4] = { 0, -400, 100, 500 };
+		ULONG k = t / 200 % 13;
+		now = (struct joy){ .type = 2, .axes = 15, .axis = { x[k & 3], y[k & 3], y[k & 3], x[k & 3] }, .buttons = 1 << k | 1 << (k + 5) % 13, .hat = (int)k % 9, .pad = 2,
+		                    .trigger = { (int)(t % 1000), (int)(1000 - t % 1000) } };
 	} else if (!now.type) {
 		if (!looked || t - looked_at > 600) {
 			look();
@@ -189,11 +216,122 @@ bool joy_get(struct joy *j)
 			now.type = 0;
 		}
 	}
-	if (!now.type && usb_joy(j))            /* none at the game port: a USB one, perhaps (usb/gamepad.c) */
-		return true;
 	LONG size = j->size;
 	*j = now;
 	j->size = size;
-	calibrate(j);
 	return now.type != 0;
+}
+
+static bool port_there(void)            /* without reading it, which takes a millisecond */
+{
+	struct joy j = { .size = sizeof j };
+	return now.type || port_get(&j);
+}
+
+/* Number n of all: its id and name, 0: there is none */
+static ULONG which(int n, const char **name)
+{
+	ULONG id = 0;
+	if (port_there() && !n--) {
+		*name = now.type == 2 ? "A digital SideWinder" : "An ordinary joystick";
+		return JOY_PORT;
+	}
+	*name = usb_joy_name(n, &id);
+	return *name ? id : 0;
+}
+
+static bool state(int n, struct joy *j)
+{
+	const char *name;
+	ULONG id = which(n, &name);
+	if (!id)
+		return false;
+	if (id == JOY_PORT ? !port_get(j) : !usb_joy_n(n - port_there(), j))
+		return false;
+	calibrate(j, id);
+	return true;
+}
+
+static int used(void)                   /* the number of the one for games */
+{
+	const char *name;
+	ULONG id;
+	for (int n = 0; chosen && (id = which(n, &name)) != 0; n++)
+		if (id == chosen)
+			return n;
+	return 0;
+}
+
+bool joy_get(struct joy *j)
+{
+	return state(used(), j);
+}
+
+/* X_JOYCAL, the calibration of the one for games; and X_JOYS (tos/joy.h). The addresses have been checked. */
+LONG joy_cal(bool set, struct joycal *c);
+LONG joy_all(ULONG op, int n, void *p);
+LONG joy_cal(bool set, struct joycal *c)
+{
+	static const struct joycal none;
+	const char *name;
+	ULONG id = which(used(), &name);
+	struct joycal *p = cal_of(id ? id : JOY_PORT, set);
+	if (set)
+		*p = *c;
+	else
+		*c = p ? *p : none;
+	return 1;
+}
+
+LONG joy_all(ULONG op, int n, void *p)
+{
+	const char *name;
+	ULONG id;
+	switch (op) {
+	case 0:
+		for (n = 0; which(n, &name); n++)
+			;
+		return n;
+	case 1: {
+		struct joyinfo *i = p;
+		struct joy j = { .size = sizeof j };
+		if (n < 0 || !(id = which(n, &name)))
+			return 0;
+		i->id = (unsigned)id;
+		i->chosen = n == used();
+		i->type = state(n, &j) ? j.type : 0;
+		int k = 0;
+		for (; name[k] && k < (int)sizeof i->name - 1; k++)
+			i->name[k] = name[k];
+		i->name[k] = 0;
+		return 1;
+	}
+	case 2: {
+		struct joy j = { .size = sizeof j }, *to = p;
+		if (n < 0 || !state(n, &j))
+			return 0;
+		LONG size = to->size;
+		memcpy(to, &j, (size_t)(size < (LONG)sizeof j ? size : (LONG)sizeof j));       /* an older program has a smaller one */
+		to->size = size;
+		return 1;
+	}
+	case 3: chosen = *(unsigned *)p; return 1;
+	case 4: *(unsigned *)p = (unsigned)chosen; return 1;
+	case 5: {
+		struct joyset *s = p;
+		const struct joycal *c = cal_of(s->id, false);
+		if (!s->id || !c)
+			return 0;
+		s->cal = *c;
+		return 1;
+	}
+	case 6: {
+		const struct joyset *s = p;
+		if (!s->id)
+			return 0;
+		*cal_of(s->id, true) = s->cal;
+		return 1;
+	}
+	}
+	return -32;
 }

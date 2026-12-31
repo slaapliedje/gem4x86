@@ -23,7 +23,7 @@
 
 #define NTRB  64                        /* a ring: 1 KB, the last one links back */
 #define CYCLE 1u
-enum { T_NORMAL = 1, T_SETUP, T_DATA, T_STATUS, T_LINK = 6, T_ENABLE = 9, T_ADDRESS = 11, T_CONFIGURE, T_EVALUATE,
+enum { T_NORMAL = 1, T_SETUP, T_DATA, T_STATUS, T_LINK = 6, T_ENABLE = 9, T_DISABLE, T_ADDRESS, T_CONFIGURE, T_EVALUATE,
        T_TRANSFER = 32, T_COMMAND = 33 };
 
 struct trb { volatile ULONG lo, hi, status, ctl; };
@@ -33,7 +33,7 @@ struct slot {
 	int id;
 	ULONG *in, *out;                    /* the input and the device's context */
 	struct ring ep0;
-	struct { struct ring r; struct usbin *x; int dci; } pipe[4];
+	struct { struct ring r; struct usbin *x; int dci, cur; } pipe[4];      /* cur: the buffer that comes next (usb.h, depth) */
 	int npipes, entries;
 	struct bulk { struct ring r; int dci; UWORD mps; ULONG from, to, code, left; volatile bool done; } bulk[2];
 	int nbulk;
@@ -53,6 +53,7 @@ struct xhci {
 	volatile ULONG cmd_code, cmd_slot;
 	volatile bool cmd_done;
 	UBYTE *setup;
+	UBYTE *spare;                       /* three pages each, of devices that are gone */
 };
 
 static void ring_new(struct ring *r, void *m)
@@ -83,10 +84,10 @@ static struct trb *put(struct ring *r, ULONG lo, ULONG hi, ULONG status, ULONG c
 }
 
 /* ---- events -------------------------------------------------------------------- */
-static void arm(struct xhci *x, struct slot *s, int i)
+static void arm(struct xhci *x, struct slot *s, int i, int k)         /* k: into which buffer, if there are several */
 {
 	struct usbin *u = s->pipe[i].x;
-	(void)put(&s->pipe[i].r, bus(u->buf), 0, u->size, (ULONG)T_NORMAL << 10 | 1u << 5 | 1u << 2);
+	(void)put(&s->pipe[i].r, bus(u->depth > 1 ? deep_buf(u, k) : u->buf), 0, u->size, (ULONG)T_NORMAL << 10 | 1u << 5 | 1u << 2);
 	barrier();
 	mmio_w(x->db, 4 * (ULONG)s->id, (ULONG)s->pipe[i].dci);
 }
@@ -149,11 +150,16 @@ static void events(struct xhci *x)
 					}
 				}
 				for (int i = 0; i < s->npipes; i++)
-					if (s->pipe[i].dci == dci) {
+					if (s->pipe[i].dci == dci && s->pipe[i].x) {
 						struct usbin *u = s->pipe[i].x;
 						if (code == 1 || code == 13) {
+							int k = s->pipe[i].cur;
+							if (u->depth > 1) {             /* they come in the order they were asked for */
+								u->buf = deep_buf(u, k);
+								s->pipe[i].cur = (k + 1) % USB_DEEP;
+							}
 							u->done(u, u->size - (int)(t->status & 0xFFFFFF));
-							arm(x, s, i);
+							arm(x, s, i, k);
 						}
 					}
 			}
@@ -221,8 +227,11 @@ static int open_(struct usbdev *d)
 	int id = command(x, 0, (ULONG)T_ENABLE << 10);
 	if (id < 1 || id > 32)
 		return -1;
-	UBYTE *m = dma_alloc(4096 * 3);         /* contexts, the control ring, the slot, the input rings */
-	if (!m)
+	UBYTE *m = x->spare;                    /* contexts, the control ring, the slot, the input rings */
+	if (m) {
+		x->spare = *(UBYTE **)(void *)m;
+		memset(m, 0, 4096 * 3);
+	} else if (!(m = dma_alloc(4096 * 3)))
 		return -1;
 	struct slot *s = (struct slot *)(void *)(m + 6144);
 	s->id = id;
@@ -247,6 +256,35 @@ static int open_(struct usbdev *d)
 	d->addr = (UBYTE)(ctx(x, s->out, 0)[3] & 0xFF);
 	usb_wait(5);
 	return 0;
+}
+
+static void close_(struct usbdev *d)
+{
+	struct xhci *x = d->hc->priv;
+	struct slot *s = d->hcd;
+	if (!s)
+		return;
+	(void)command(x, 0, (ULONG)T_DISABLE << 10 | (ULONG)s->id << 24);
+	ULONG f = arch_irq_save();
+	x->slots[s->id] = NULL;
+	x->dcbaa[2 * s->id] = 0;
+	arch_irq_restore(f);
+	for (int i = 0; i < s->nbulk; i++)
+		usb_page_free(s->bulk[i].r.t);
+	d->hcd = NULL;
+	UBYTE *m = (UBYTE *)(void *)s->out;
+	*(UBYTE **)(void *)m = x->spare;
+	x->spare = m;
+}
+
+static void input_stop(struct usbin *u)                 /* close_ does the rest */
+{
+	struct slot *s = u->dev->hcd;
+	ULONG f = arch_irq_save();
+	for (int i = 0; s && i < s->npipes; i++)
+		if (s->pipe[i].x == u)
+			s->pipe[i].x = NULL;
+	arch_irq_restore(f);
 }
 
 static int mps_changed(struct usbdev *d)
@@ -332,7 +370,9 @@ static int input(struct usbin *u)
 	if (command(x, bus(s->in), (ULONG)T_CONFIGURE << 10 | (ULONG)s->id << 24) < 0)
 		return -1;
 	s->npipes++;
-	arm(x, s, i);
+	s->pipe[i].cur = 0;
+	for (int k = 0; k < (u->depth > 1 ? USB_DEEP : 1); k++)
+		arm(x, s, i, k);
 	return 0;
 }
 
@@ -358,7 +398,7 @@ static int bulk_open(struct usbbulk *p)
 	struct usbdev *d = p->dev;
 	struct slot *s = d->hcd;
 	bool in = p->ep & 0x80;
-	void *m = s->nbulk < 2 ? dma_alloc(4096) : NULL;
+	void *m = s->nbulk < 2 ? usb_page() : NULL;
 	if (!m)
 		return -1;
 	struct bulk *b = &s->bulk[s->nbulk];
@@ -421,6 +461,15 @@ static int bulk(struct usbbulk *p, void *data, int len, ULONG ms)
 		return len - (int)b->left;
 	bulk_restart(p, 14);
 	return b->code == 6 ? USB_STALL : -1;
+}
+
+static int port_state(struct usbhc *hc, int port)
+{
+	struct xhci *x = hc->priv;
+	ULONG r = O_PORT + 16 * (ULONG)(port - 1), st = mmio_r(x->op, r);
+	if (st & 1u << 17)
+		mmio_w(x->op, r, (st & 0x0E00C3E0u) | 1u << 17);
+	return (int)(st & 1) | (int)(st >> 16 & 2);
 }
 
 static int port_reset(struct usbhc *hc, int port)
@@ -537,7 +586,6 @@ struct usbhc *xhci_probe(const struct pcidev *d)
 	names[n][4] = (char)('0' + n);
 	hs[n] = (struct usbhc){ .name = names[n], .ports = ports, .port_reset = port_reset, .open = open_,
 	                        .mps_changed = mps_changed, .is_hub = is_hub, .control = control, .input = input, .bulk_open = bulk_open, .bulk = bulk, .bulk_reset = bulk_reset,
-	                       
-	                        .poll = poll, .priv = x };
+	                        .port_state = port_state, .input_stop = input_stop, .close = close_, .poll = poll, .priv = x };
 	return &hs[n++];
 }

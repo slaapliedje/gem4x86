@@ -54,6 +54,8 @@ static int once(struct lun *l, const UBYTE *cdb, int cdblen, bool read, void *da
 	struct usbhc *hc = m->dev->hc;
 	UBYTE *w = page, *a = page + 64;
 	int r;
+	if (m->dev->gone)                       /* unplugged */
+		return -1;
 
 	memset(w, 0, 31);
 	memcpy(w, "USBC", 4);

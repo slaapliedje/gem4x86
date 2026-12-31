@@ -9,9 +9,11 @@ Reports are welcome, also of what works: open an issue with the file `C:\HWINFO.
 | **Disks** | IDE (CompactFlash), SATA (AHCI), CD and DVD on IDE, floppies and Gotek, USB sticks (EHCI) | USB sticks on UHCI, OHCI and xHCI | |
 | **Network** | 3Com 3C905C; Nvidia MCP79 | 3Com 3C509B, 3C900B, 3C905, 3C905B; Realtek 8139; Intel PRO/100 and PRO/1000; AMD PCnet; DEC Tulip 21040 and 21143; NE2000 and its kin | Realtek 8169, 8168, 8111; 3Com 3C590, 3C595, 3C980; DEC 21041, 21140, 21142 |
 | **Sound** | Crystal CS4237B; Gravis UltraSound PnP (InterWave), OPL3 and MPU-401 for DOS programs | Sound Blaster 2.0, Pro and 16; AC'97; Ensoniq AudioPCI; Intel HD Audio | |
-| **USB** | OHCI, EHCI; keyboards, mice, Apple's trackpads | UHCI, xHCI, hubs | |
-| **Joysticks** | Microsoft SideWinder Force Feedback Pro on the game port (no force feedback) | USB ones | ordinary ones on the game port; wired Xbox 360 pads |
+| **USB** | OHCI, EHCI; keyboards, mice, Apple's trackpads; plugging in while it runs (a game pad) | UHCI, xHCI, hubs; plugging in while it runs (keyboards, mice, hubs) | |
+| **Joysticks** | Microsoft SideWinder Force Feedback Pro on the game port (no force feedback); an Xbox pad on USB (Turtle Beach Stealth Pivot) | ordinary USB ones (HID) | ordinary ones on the game port; wired Xbox 360 pads |
 | **Graphics** | any with a VESA BIOS; the drawing engine of the 3dfx Voodoo 3 | | |
+
+USB disks and USB network adapters have to be plugged in when the PC starts.
 
 Not there: Wi-Fi, SCSI, NVMe, an image that starts by EFI (the kernel can, through GRUB: so it ran on the MacBook), printers but by the parallel port.
 

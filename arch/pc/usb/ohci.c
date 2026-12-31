@@ -1,6 +1,7 @@
 /* OHCI: USB 1 on the chipsets that are not Intel's or VIA's (ALi, SiS, AMD,
  * nVidia, ServerWorks) and on most plug-in cards. */
 #include <tos/bios.h>
+#include <tos/arch.h>
 #include <tos/kprintf.h>
 #include <tos/kstring.h>
 #include "usb.h"
@@ -13,6 +14,7 @@
 #define R_CTLHEAD  0x20
 #define R_CTLCUR   0x24
 #define R_BULKHEAD 0x28
+#define R_BULKCUR  0x2C
 #define R_FMINT    0x34
 #define R_PERIODIC 0x40
 #define R_LSTHRESH 0x44
@@ -25,7 +27,7 @@
 struct ed { volatile ULONG ctl, tail, head, next; };
 struct td { volatile ULONG flags, buf, next, end; };
 struct bpipe { struct ed ed; struct td td[NTD]; };      /* a ring; the free one at tail is the next */
-struct pipe { struct ed ed; struct td td[2]; struct usbin *x; int cur; ULONG halts, pad; };     /* 64 bytes */
+struct pipe { struct ed ed; struct td td[2]; struct usbin *x; int cur; ULONG halts; int tail; };     /* 64 bytes */
 
 struct ohci {
 	volatile UBYTE *r;
@@ -95,7 +97,7 @@ static int control(struct usbdev *d, const UBYTE s[8], void *data, int len)
 static int bulk_open(struct usbbulk *p)
 {
 	struct ohci *o = p->dev->hc->priv;
-	struct bpipe *b = dma_alloc(sizeof *b);
+	struct bpipe *b = usb_page();
 	if (!b)
 		return -1;
 	p->hcd = b;
@@ -106,6 +108,26 @@ static int bulk_open(struct usbbulk *p)
 	barrier();
 	mmio_w(o->r, R_BULKHEAD, bus(&b->ed));
 	return 0;
+}
+
+static void bulk_close(struct usbbulk *p)
+{
+	struct ohci *o = p->dev->hc->priv;
+	struct bpipe *b = p->hcd;
+	b->ed.ctl |= 1u << 14;
+	mmio_w(o->r, R_CONTROL, mmio_r(o->r, R_CONTROL) & ~0x20u);      /* the list rests while it is taken out */
+	usb_wait(3);
+	if (mmio_r(o->r, R_BULKHEAD) == bus(&b->ed))
+		mmio_w(o->r, R_BULKHEAD, b->ed.next);
+	else
+		for (struct ed *e = (struct ed *)(uintptr_t)mmio_r(o->r, R_BULKHEAD); e; e = (struct ed *)(uintptr_t)e->next)
+			if (e->next == bus(&b->ed)) {
+				e->next = b->ed.next;
+				break;
+			}
+	mmio_w(o->r, R_BULKCUR, 0);
+	mmio_w(o->r, R_CONTROL, mmio_r(o->r, R_CONTROL) | 0x20);
+	usb_page_free(b);
 }
 
 static void bulk_reset(struct usbbulk *p)
@@ -194,23 +216,89 @@ static void queue(struct pipe *p)               /* the free descriptor becomes t
 	p->ed.tail = bus(next);
 }
 
+/* Several reports ahead (usb.h, depth): a ring of one descriptor more; the one at tail is free */
+static struct td *deep_td(const struct pipe *p, int k) { return (struct td *)(void *)(p->x->deep + DEEP_TD) + k; }
+
+static void queue_deep(struct pipe *p)
+{
+	int next = (p->tail + 1) % (USB_DEEP + 1);
+	put(deep_td(p, p->tail), 2, 0, deep_buf(p->x, p->tail), p->x->size, deep_td(p, next));
+	barrier();
+	p->tail = next;
+	p->ed.tail = bus(deep_td(p, next));
+}
+
+static void poll_deep(struct pipe *p)
+{
+	struct usbin *x = p->x;
+	for (int n = 0; n < USB_DEEP; n++) {
+		struct td *t = deep_td(p, p->cur);
+		if ((p->ed.head & ~0xFu) == bus(t))     /* that is where the controller is */
+			break;
+		x->buf = deep_buf(x, p->cur);
+		int len = t->buf ? (int)(t->buf - bus(x->buf)) : x->size;
+		if (!(t->flags >> 28))
+			x->done(x, len);
+		p->cur = (p->cur + 1) % (USB_DEEP + 1);
+		queue_deep(p);
+	}
+	if ((p->ed.head & 1) && !(++p->halts % 20))     /* halted by an error: on, with the next one */
+		p->ed.head &= ~1u;
+}
+
 static int input(struct usbin *x)
 {
 	struct ohci *o = x->dev->hc->priv;
-	if (o->npipes == 16)
+	int k = 0;
+	while (k < o->npipes && o->pipes[k].x)          /* one that was freed, or a new one */
+		k++;
+	if (k == 16)
 		return -1;
-	struct pipe *p = &o->pipes[o->npipes];
+	struct pipe *p = &o->pipes[k];
+	ULONG f = arch_irq_save();
+	p->halts = 0;
 	p->x = x;
 	p->cur = 0;
 	p->ed.ctl = ed_ctl(x->dev, x->ep, 2, x->mps);
-	p->ed.head = p->ed.tail = bus(&p->td[0]);
-	queue(p);
+	if (x->depth > 1) {
+		p->tail = 0;
+		p->ed.head = p->ed.tail = bus(deep_td(p, 0));
+		for (int i = 0; i < USB_DEEP; i++)
+			queue_deep(p);
+	} else {
+		p->ed.head = p->ed.tail = bus(&p->td[0]);
+		queue(p);
+	}
 	p->ed.next = o->hcca[0];
 	barrier();
 	for (int i = 0; i < 32; i++)
 		o->hcca[i] = bus(&p->ed);
-	o->npipes++;
+	if (k == o->npipes)
+		o->npipes++;
+	arch_irq_restore(f);
 	return 0;
+}
+
+static void input_stop(struct usbin *x)
+{
+	struct ohci *o = x->dev->hc->priv;
+	for (int k = 0; k < o->npipes; k++) {
+		struct pipe *p = &o->pipes[k];
+		if (p->x != x)
+			continue;
+		ULONG f = arch_irq_save();
+		p->ed.ctl |= 1u << 14;
+		if (o->hcca[0] == bus(&p->ed))
+			for (int i = 0; i < 32; i++)
+				o->hcca[i] = p->ed.next;
+		else
+			for (int i = 0; i < o->npipes; i++)
+				if (o->pipes[i].x && o->pipes[i].ed.next == bus(&p->ed))
+					o->pipes[i].ed.next = p->ed.next;
+		p->x = NULL;
+		arch_irq_restore(f);
+		usb_wait(3);                                    /* the controller may still be at it */
+	}
 }
 
 static void poll(struct usbhc *hc)
@@ -218,6 +306,12 @@ static void poll(struct usbhc *hc)
 	struct ohci *o = hc->priv;
 	for (int i = 0; i < o->npipes; i++) {
 		struct pipe *p = &o->pipes[i];
+		if (!p->x)
+			continue;
+		if (p->x->depth > 1) {
+			poll_deep(p);
+			continue;
+		}
 		struct td *t = &p->td[p->cur];
 		if (p->ed.head & 1) {                   /* an error: the controller has halted it. Ten times a second it may try again, */
 			if (++p->halts % 20)            /* so that a mouse with one bad report isn't dead for ever (one that is gone just goes on failing) */
@@ -238,6 +332,15 @@ static void poll(struct usbhc *hc)
 }
 
 static int open_(struct usbdev *d) { (void)d; return 0; }
+
+static int port_state(struct usbhc *hc, int port)
+{
+	struct ohci *o = hc->priv;
+	ULONG r = R_PORT + 4 * (ULONG)(port - 1), st = mmio_r(o->r, r);
+	if (st & 1u << 16)
+		mmio_w(o->r, r, 1u << 16);
+	return (int)(st & 1) | (int)(st >> 15 & 2);
+}
 
 static int port_reset(struct usbhc *hc, int port)
 {
@@ -307,6 +410,6 @@ struct usbhc *ohci_probe(const struct pcidev *d)
 	names[n][4] = (char)('0' + n);
 	hs[n] = (struct usbhc){ .name = names[n], .ports = ports > 15 ? 15 : ports, .port_reset = port_reset, .open = open_,
 	                        .control = control, .input = input, .bulk_open = bulk_open, .bulk = bulk, .bulk_reset = bulk_reset,
-	                        .poll = poll, .priv = o };
+	                        .port_state = port_state, .input_stop = input_stop, .bulk_close = bulk_close, .poll = poll, .priv = o };
 	return &hs[n++];
 }

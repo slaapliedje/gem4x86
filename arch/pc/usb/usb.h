@@ -20,6 +20,9 @@ struct usbdev {
 	UBYTE root_port, depth;
 	ULONG route;                        /* xHCI: the ports on the way, 4 bits each */
 	void *hcd;                          /* the driver's own */
+	bool stays;                         /* a disk or a network card: others keep pointers to it, so it is never freed */
+	bool gone;                          /* one of those, unplugged */
+	volatile UWORD changed;             /* a hub: ports at which something happened, bit 1 for port 1 */
 };
 
 /* A pipe that brings reports: the driver keeps it going and calls done. */
@@ -33,8 +36,17 @@ struct usbin {
 	void (*done)(struct usbin *x, int len);
 	void *priv;
 	UBYTE last[8];                      /* the keyboard's report before */
+	/* A pad reports up to 1000 times a second, and we look 200 times: so many reports the controller fetches meanwhile (1 or
+	 * USB_DEEP), one after the other. A Turtle Beach that has to wait too long starts again. deep: a page, reachable by the controller:
+	 * USB_DEEP + 1 buffers of 64 bytes, and from DEEP_TD on room for the driver. buf is the one that has come, when done is called */
+	UBYTE depth;
+	UBYTE *deep;
 	UBYTE bulk;                         /* a bulk pipe (a network card's), read as reports are; size up to 2 KB */
 };
+
+#define USB_DEEP 8
+#define DEEP_TD  1024
+static inline UBYTE *deep_buf(const struct usbin *x, int k) { return x->deep + 64 * k; }
 
 /* One direction of a disk's pipes. The driver keeps its state in here. */
 struct usbbulk {
@@ -62,6 +74,12 @@ struct usbhc {
 	/* a control transfer; the bytes moved, or negative */
 	int (*control)(struct usbdev *d, const UBYTE setup[8], void *data, int len);
 	int (*input)(struct usbin *x);
+	/* For devices that come and go while the system runs; a driver without port_state and input_stop has none of that.
+	 * port_state: bit 0 something is plugged in, bit 1 that has changed since the last time (and is cleared) */
+	int (*port_state)(struct usbhc *hc, int port);
+	void (*input_stop)(struct usbin *x);    /* no more reports: the pipe is free. Waits; not from an interrupt */
+	void (*bulk_close)(struct usbbulk *p);  /* NULL: nothing to do, or close does it */
+	void (*close)(struct usbdev *d);        /* the device is gone (NULL: nothing to do) */
 	/* move up to 64 KB and wait: the bytes moved (fewer if a short packet
 	 * ended it), USB_STALL, or -1. Not from an interrupt */
 	int (*bulk_open)(struct usbbulk *p);
@@ -76,16 +94,24 @@ struct usbhc {
 
 void usb_init(void);
 void usb_poll(void);
+void usb_work(void);                    /* was something plugged in or unplugged? From where a program may wait */
+void *usb_page(void);                   /* 4 KB, zeroed, reachable by the controllers; NULL: no more */
+void usb_page_free(void *p);
 void usb_add(struct usbhc *hc);         /* drivers: a controller is ready */
 void usb_wait(int ms);
 bool trackpad_known(UWORD vendor, UWORD product);       /* trackpad.c */
 int trackpad_start(struct usbdev *d);
 void trackpad_in(struct usbin *x, int len);
 void trackpad_mouse(struct usbin *x, int len);
-bool gamepad_start(struct usbdev *d, int intf, int size);    /* gamepad.c: size of the report descriptor, -1 an Xbox 360 pad */
-void gamepad_in(struct usbin *x, int len);
+bool gamepad_start(struct usbdev *d, int intf, int size, const UBYTE *dd);      /* gamepad.c: size of the report descriptor, or one of these: */
+enum { PAD_360 = -1, PAD_GIP = -2 };    /* an Xbox 360's, one for the Xbox One and later */
+void gamepad_greet(struct usbdev *d, const UBYTE *out);
+void gamepad_gone(const struct usbdev *d);
+const char *usb_joy_name(int n, ULONG *id);
 struct joy;
-bool usb_joy(struct joy *j);            /* X_JOY */
+bool usb_joy_n(int n, struct joy *j);
+void gamepad_in(struct usbin *x, int len);
+bool usb_joy(struct joy *j);            /* X_JOY: the one that was chosen, or the first (joy.c) */
 bool usbnet_start(struct usbdev *d, const UBYTE *conf, int len, ULONG id);      /* usbnet.c: a network card? */
 struct netcard;
 struct netcard *usbnet_card(void);      /* the one found, or NULL */

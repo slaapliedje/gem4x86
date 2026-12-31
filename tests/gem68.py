@@ -105,6 +105,7 @@ qemu = subprocess.Popen([
     *sound,
     *(["-netdev", os.environ.get("NETDEV", "user") + ",id=n", "-device", os.environ["NET"] + ",netdev=n", *(["-object", "filter-dump,id=d,netdev=n,file=" + os.environ["PCAP"]] if os.environ.get("PCAP") else [])] if os.environ.get("NET") else []),
     *(["-parallel", "file:" + os.environ["PRN"]] if os.environ.get("PRN") else []),
+    *os.environ.get("QEMU_MORE", "").split(),
     "-monitor", f"unix:{sock},server,nowait"], stderr=subprocess.DEVNULL)
 
 def console():
@@ -150,6 +151,7 @@ try:
     while console() is None and time.time() < end:
         time.sleep(0.2)
     time.sleep(max(float(os.environ.get("WAIT", "6")), float(os.environ.get("LEAST", "9")) if free else 0))     # XGEM takes longer
+    if os.environ.get("MOUSE"): mon("mouse_set " + os.environ["MOUSE"])       # the PS/2 one is 2, when QEMU_MORE has another pointer
     if (os.environ.get("CORNER") or ("low" if free else "")) == "low":   # to a corner: from here positions are known. (At the top the menu
         mon(*["mouse_move -100 100"] * 14)  # drops down under the pointer, and takes the first click to close)
         pos[:] = [0, int(os.environ.get("RES", "640x480").split("x")[1]) - 1]
@@ -179,6 +181,7 @@ try:
         elif op == "type":
             for ch in arg: mon("sendkey " + KEYS.get(ch, "shift-" + ch.lower() if ch.isupper() else ch), gap=0.12)
         elif op == "wait":  time.sleep(float(arg))
+        elif op == "mon":   mon(arg.replace("@", " "), gap=0.3)
         elif op == "shot":  shot(arg)
         else: sys.exit("unknown action " + a)
     shot("")

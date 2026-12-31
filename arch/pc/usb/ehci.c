@@ -3,6 +3,7 @@
  * beside it; behind a high-speed hub (which later Intel chipsets have built
  * in, instead of those) the hub translates, with split transactions. */
 #include <tos/bios.h>
+#include <tos/arch.h>
 #include <tos/kprintf.h>
 #include <tos/kstring.h>
 #include "usb.h"
@@ -24,7 +25,7 @@
 
 struct qtd { volatile ULONG next, alt, token, buf[5], hi[5]; ULONG pad[3]; };          /* 64 bytes */
 struct qh { volatile ULONG link, chr, caps, cur, next, alt, token, buf[5], hi[5]; ULONG pad[15]; };    /* 128 */
-struct pipe { struct qh qh; struct qtd td; struct usbin *x; ULONG pad[15]; };          /* 256 */
+struct pipe { struct qh qh; struct qtd td; struct usbin *x; int cur; ULONG pad[14]; };          /* 256 */
 
 struct bpipe { struct qh qh; struct qtd stop, td[5]; };                               /* 512 */
 
@@ -108,7 +109,7 @@ static int control(struct usbdev *d, const UBYTE s[8], void *data, int len)
 static int bulk_open(struct usbbulk *p)
 {
 	struct ehci *e = p->dev->hc->priv;
-	struct bpipe *b = dma_alloc(sizeof *b);
+	struct bpipe *b = usb_page();
 	if (!b)
 		return -1;
 	p->hcd = b;
@@ -121,6 +122,29 @@ static int bulk_open(struct usbbulk *p)
 	barrier();
 	e->head->link = bus(&b->qh) | QH;
 	return 0;
+}
+
+static void bulk_close(struct usbbulk *p)
+{
+	struct ehci *e = p->dev->hc->priv;
+	struct bpipe *b = p->hcd;
+	ULONG me = bus(&b->qh) | QH;
+	for (struct qh *q = e->head; ; ) {                      /* out of the ring */
+		if (q->link == me) {
+			q->link = b->qh.link;
+			break;
+		}
+		q = (struct qh *)(uintptr_t)(q->link & ~0x1Fu);
+		if (q == e->head)
+			break;
+	}
+	barrier();
+	mmio_w(e->op, O_STS, 0x20);
+	mmio_w(e->op, O_CMD, mmio_r(e->op, O_CMD) | 0x40);      /* tell me when you have forgotten it */
+	for (int i = 0; i < 20 && !(mmio_r(e->op, O_STS) & 0x20); i++)
+		usb_wait(1);
+	mmio_w(e->op, O_STS, 0x20);
+	usb_page_free(b);
 }
 
 static void bulk_reset(struct usbbulk *p)
@@ -195,24 +219,81 @@ static void arm(struct pipe *p)
 	p->qh.token &= 0x80000000u;                     /* keeps the data toggle */
 }
 
+/* Several reports ahead (usb.h, depth): a ring; the controller waits at one that isn't active */
+static struct qtd *deep_td(const struct usbin *x, int k) { return (struct qtd *)(void *)(x->deep + DEEP_TD) + k; }
+
+static void arm_deep(const struct usbin *x, int k)
+{
+	put(deep_td(x, k), 1, 0, deep_buf(x, k), x->size, deep_td(x, (k + 1) % USB_DEEP));
+}
+
+static void poll_deep(struct pipe *p)
+{
+	struct usbin *x = p->x;
+	for (int n = 0; n < USB_DEEP; n++) {
+		ULONG t = deep_td(x, p->cur)->token;
+		if (t & (ACTIVE | HALTED))
+			return;
+		x->buf = deep_buf(x, p->cur);
+		x->done(x, x->size - (int)(t >> 16 & 0x7FFF));
+		arm_deep(x, p->cur);
+		p->cur = (p->cur + 1) % USB_DEEP;
+	}
+}
+
 static int input(struct usbin *x)
 {
 	struct ehci *e = x->dev->hc->priv;
-	if (e->npipes == 14)
+	int k = 0;
+	while (k < e->npipes && e->pipes[k].x)          /* one that was freed, or a new one */
+		k++;
+	if (k == 14)
 		return -1;
-	struct pipe *p = &e->pipes[e->npipes];
+	struct pipe *p = &e->pipes[k];
 	bool high = x->dev->speed == USB_HIGH;
+	ULONG f = arch_irq_save();
+	memset(&p->qh, 0, sizeof p->qh);
 	p->x = x;
 	p->qh.chr = qh_chr(x->dev, x->ep, x->mps, false);
 	p->qh.caps = qh_caps(x->dev) | 0x01 | (high ? 0 : 0x1C00);      /* start in microframe 0, complete in 2 to 4 */
 	p->qh.token = 0;
-	arm(p);
+	if (x->depth > 1) {
+		p->cur = 0;
+		for (int i = 0; i < USB_DEEP; i++)
+			arm_deep(x, i);
+		p->qh.alt = LAST;
+		p->qh.next = bus(deep_td(x, 0));
+	} else
+		arm(p);
 	p->qh.link = e->frames[0];
 	barrier();
 	for (int i = 0; i < 1024; i++)
 		e->frames[i] = bus(&p->qh) | QH;
-	e->npipes++;
+	if (k == e->npipes)
+		e->npipes++;
+	arch_irq_restore(f);
 	return 0;
+}
+
+static void input_stop(struct usbin *x)
+{
+	struct ehci *e = x->dev->hc->priv;
+	for (int k = 0; k < e->npipes; k++) {
+		struct pipe *p = &e->pipes[k];
+		if (p->x != x)
+			continue;
+		ULONG f = arch_irq_save(), me = bus(&p->qh) | QH;
+		if (e->frames[0] == me)
+			for (int i = 0; i < 1024; i++)
+				e->frames[i] = p->qh.link;
+		else
+			for (int i = 0; i < e->npipes; i++)
+				if (e->pipes[i].x && e->pipes[i].qh.link == me)
+					e->pipes[i].qh.link = p->qh.link;
+		p->x = NULL;
+		arch_irq_restore(f);
+		usb_wait(3);                                    /* the controller may still be at it */
+	}
 }
 
 static void poll(struct usbhc *hc)
@@ -220,6 +301,12 @@ static void poll(struct usbhc *hc)
 	struct ehci *e = hc->priv;
 	for (int i = 0; i < e->npipes; i++) {
 		struct pipe *p = &e->pipes[i];
+		if (!p->x)
+			continue;
+		if (p->x->depth > 1) {
+			poll_deep(p);
+			continue;
+		}
 		ULONG t = p->td.token;
 		if ((t & (ACTIVE | HALTED)) || (p->qh.token & (ACTIVE | HALTED)))
 			continue;
@@ -229,6 +316,17 @@ static void poll(struct usbhc *hc)
 }
 
 static int open_(struct usbdev *d) { (void)d; return 0; }
+
+static int port_state(struct usbhc *hc, int port)
+{
+	struct ehci *e = hc->priv;
+	ULONG r = O_PORT + 4 * (ULONG)(port - 1), st = mmio_r(e->op, r);
+	if (st & 1u << 13)                              /* the other controller's, until it is unplugged there */
+		return 0;
+	if (st & 2)
+		mmio_w(e->op, r, (st & ~0x2Au) | 2);
+	return (int)(st & 3);
+}
 
 static int port_reset(struct usbhc *hc, int port)
 {
@@ -320,6 +418,6 @@ struct usbhc *ehci_probe(const struct pcidev *d)
 	names[n][4] = (char)('0' + n);
 	hs[n] = (struct usbhc){ .name = names[n], .ports = ports, .port_reset = port_reset, .open = open_, .control = control,
 	                        .input = input, .bulk_open = bulk_open, .bulk = bulk, .bulk_reset = bulk_reset,
-	                        .poll = poll, .priv = e };
+	                        .port_state = port_state, .input_stop = input_stop, .bulk_close = bulk_close, .poll = poll, .priv = e };
 	return &hs[n++];
 }
