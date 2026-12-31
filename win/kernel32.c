@@ -723,6 +723,17 @@ W static void GlobalMemoryStatus(u32 *m)
 	m[4] = m[6] = m[2];
 }
 W static u32 IsBadReadPtr(u32 p, u32 n) { (void)n; return p < 0x10000; }
+W static u32 VirtualQuery(u32 at, u32 *m, u32 n)        /* a program's image as a whole, else the page alone */
+{
+	const struct module *o = module_at(at);
+	if (n < 28) return 0;
+	at &= ~4095u;
+	m[0] = at, m[1] = o && o->base ? (u32)o->base : at, m[2] = 0x40, m[3] = o && o->base ? (u32)o->base + o->size - at : 4096;
+	m[4] = at < 0x10000 ? 0x10000 : 0x1000, m[5] = at < 0x10000 ? 1 : 0x40, m[6] = o ? 0x1000000 : 0x20000;
+	return 28;
+}
+W static HANDLE OpenSemaphoreA(u32 how, u32 inherit, const char *name) { (void)how, (void)inherit, (void)name; return fail(2); }        /* there is none of that name */
+W static void DebugBreak(void) { note("win: DebugBreak"); }
 
 /* ---- the program and its surroundings -------------------------------------------------------- */
 
@@ -1756,7 +1767,7 @@ struct fn kernel32_fns[] = {
 	F(FindResourceA), F(SizeofResource), F(LoadResource), F(LockResource), { "FreeResource", zero0_ }, F(GetTempFileNameA), F(GetDiskFreeSpaceExA), F(OpenFile), { "_lopen", lopen_ }, { "_lcreat", lcreat_ }, { "_lread", lread_ }, { "_lwrite", lwrite_ }, { "_hread", lread_ }, { "_hwrite", lwrite_ }, { "_llseek", llseek_ }, { "_lclose", lclose_ },
 	 F(DosDateTimeToFileTime), F(GetSystemDirectoryA), F(GetSystemInfo), F(GetTempPathA), F(GetTickCount), F(GetTimeZoneInformation), F(GetUserDefaultLangID), F(GetVersion),
 	F(GetVersionExA), F(GetWindowsDirectoryA), F(GlobalAlloc), F(GlobalFree), F(GlobalMemoryStatus), F(HeapAlloc), F(HeapCompact), F(HeapCreate), F(HeapFree),
-	F(HeapReAlloc), F(HeapSize), F(HeapValidate), F(InterlockedExchange), F(IsBadReadPtr), F(IsValidCodePage), F(IsValidLocale), F(EnumSystemLocalesA), F(GetDateFormatA), F(FatalAppExitA), F(LCMapStringA), F(LCMapStringW),
+	F(HeapReAlloc), F(HeapSize), F(HeapValidate), F(InterlockedExchange), F(IsBadReadPtr), F(VirtualQuery), F(OpenSemaphoreA), F(DebugBreak), F(IsValidCodePage), F(IsValidLocale), F(EnumSystemLocalesA), F(GetDateFormatA), F(FatalAppExitA), F(LCMapStringA), F(LCMapStringW),
 	F(LoadLibraryA), F(MoveFileA), F(MulDiv), F(MultiByteToWideChar), F(QueryPerformanceCounter), F(QueryPerformanceFrequency), F(RaiseException),
 	F(ReadFile), F(RemoveDirectoryA), F(RtlUnwind), F(SetCurrentDirectoryA), F(SetEnvironmentVariableA), F(SetEnvironmentVariableW), F(SetFileAttributesA), F(SetFilePointer),
 	F(SetFileTime), F(SetHandleCount), F(SetLastError), F(SetLocalTime), F(SetStdHandle), F(Sleep), F(SystemTimeToFileTime), F(TerminateProcess),

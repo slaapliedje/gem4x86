@@ -20,6 +20,7 @@ where a game brings its own driver for 3dfx cards, as GLQuake does. No networkin
 | Myth II: Soulblighter, version 1.3 | the same | Installs from its original CD ("Large"), with 3dfx graphics at 640 x 480, 800 x 600 and 1024 x 768, and sound. It starts with software graphics: choose the Voodoo 3 in its Preferences. Only looked around in, not played through. In an emulator it starts with 128 MB |
 | Quake (GLQuake, from GOG) | AMD K6-III+ with a Voodoo 3 | Plays, with 3dfx graphics and sound: 56 pictures a second at 640 x 480 in its own test (`timedemo demo1`). No multiplayer |
 | Ultima IX (from GOG) | the same | Its opening film plays, and the Avatar walks around his house, but with only 8 to 9 pictures a second. Nothing beyond that has been tried. It needs about 256 MB |
+| Total Annihilation (from GOG) | the same, without needing the Voodoo's 3D | Plays a skirmish at 640 x 480, with sound and music. The campaign, saving and other resolutions have not been tried. No multiplayer |
 
 Not tried or not there: multiplayer, other Windows games. Ctrl+Alt+Del ends a game that has the whole screen.
 

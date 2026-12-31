@@ -551,6 +551,19 @@ HANDLE icon_load(const u8 *b, u32 size, int w, int h)
 		}
 	return 0;
 }
+int icon_blank(HANDLE h)                        /* nothing of it is to be seen: so a game hides the pointer that isn't its own */
+{
+	h -= 0x3000;
+	if (h >= 64 || !icons[h].dib) return 0;
+	const struct icon *c = &icons[h];
+	const u8 *q = c->dib;
+	int bpp = r16(q + 14), colors = bpp > 8 ? 0 : r32(q + 32) ? (int)r32(q + 32) : 1 << bpp;
+	const u8 *bits = q + r32(q) + 4 * colors;
+	int nb = (c->w * bpp + 31) / 32 * 4 * c->h, nm = (c->w + 31) / 32 * 4 * c->h;
+	for (int i = 0; i < nb; i++) if (bits[i]) return 0;
+	for (int i = 0; i < nm; i++) if (bits[nb + i] != 0xFF) return 0;
+	return 1;
+}
 void icon_draw(struct dc *d, int x, int y, HANDLE h, int w, int hh)
 {
 	h -= 0x3000;
@@ -817,10 +830,18 @@ W static u32 GetPixelFormat(u32 dc) { u32 f = wgl("wglGetPixelFormat"); return f
 W static u32 DescribePixelFormat(u32 dc, u32 n, u32 size, void *p) { u32 f = wgl("wglDescribePixelFormat"); return f ? ((u32 (W *)(u32, u32, u32, void *))f)(dc, n, size, p) : 0; }
 
 W static u32 SetSystemPaletteUse(u32 dc, u32 n) { (void)dc, (void)n; return 1; }
+W static u32 SetDIBColorTable(HANDLE dc, u32 first, u32 n, const u32 *c)
+{
+	struct dc *d = dc_get(dc);
+	struct obj *b = d ? obj_get(d->bitmap, O_BITMAP) : NULL;
+	if (!b || !b->dib || r16(b->dib + 14) > 8) return 0;
+	for (u32 i = 0; i < n && first + i < 1u << r16(b->dib + 14); i++) memcpy(b->dib + r32(b->dib) + 4 * (first + i), c + i, 4);
+	return n;
+}
 W static u32 GetDIBColorTable(u32 dc, u32 a, u32 n, void *to) { (void)dc, (void)a, (void)n, (void)to; return 0; }       /* (16 bits a pixel have none) */
 
 struct fn gdi32_fns[] = {
-	F(SetSystemPaletteUse), F(GetDIBColorTable), { "GetPaletteEntries", GetDIBColorTable }, F(SwapBuffers), F(ChoosePixelFormat), F(SetPixelFormat), F(GetPixelFormat), F(DescribePixelFormat),
+	F(SetSystemPaletteUse), F(GetDIBColorTable), F(SetDIBColorTable), { "GetPaletteEntries", GetDIBColorTable }, F(SwapBuffers), F(ChoosePixelFormat), F(SetPixelFormat), F(GetPixelFormat), F(DescribePixelFormat),
 	F(GetDIBits),
 	F(SetPixel), F(ExcludeClipRect), { "DeleteMetaFile", meta1 }, { "PlayMetaFile", meta2 }, { "SetMetaFileBitsEx", meta2 }, { "SetMapMode", meta2 }, { "SetViewportExtEx", scale4 }, { "SetViewportOrgEx", scale4 }, { "SetWindowOrgEx", scale4 }, { "SetWindowExtEx", scale4 }, { "EnumFontsA", enum_fonts }, { "EnumFontFamiliesA", enum_fonts },
 	F(SaveDC), F(RestoreDC), F(CreateRectRgn), F(CreateRectRgnIndirect), F(SetRectRgn), F(GetRgnBox), F(SelectClipRgn), F(IntersectClipRect), F(GetClipBox), F(GetSystemPaletteEntries), F(GetSystemPaletteUse), F(GetNearestPaletteIndex), F(GetNearestColor), F(UnrealizeObject), F(SetBrushOrgEx),

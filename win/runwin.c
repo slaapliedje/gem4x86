@@ -215,6 +215,14 @@ static void __attribute__((used)) fault(struct fault *f)
 		c.edi = f->edi, c.esi = f->esi, c.ebx = f->ebx, c.edx = f->edx, c.ecx = f->ecx, c.eax = f->eax;
 		c.ebp = f->ebp, c.eip = f->eip, c.eflags = f->eflags, c.esp = f->esp;
 		c.cs = 0x1B, c.ss = c.ds = c.es = 0x23, c.fs = 0x3B;
+		static int told;
+		if (told++ < 3) {                       /* the first ones for the log: a game's own report may hide them */
+			const u32 *w = (const u32 *)c.esp;
+			note("win: thread %u: fault %u at %x (%x): eax %x ebx %x ecx %x edx %x esi %x edi %x ebp %x esp %x", (unsigned)teb->tid, (unsigned)f->vec, (unsigned)f->eip, (unsigned)f->cr2,
+				(unsigned)c.eax, (unsigned)c.ebx, (unsigned)c.ecx, (unsigned)c.edx, (unsigned)c.esi, (unsigned)c.edi, (unsigned)c.ebp, (unsigned)c.esp);
+			for (int i = 0; i < 24 && c.esp >= teb->stackbase && c.esp + 96 < teb->stacktop; i += 8)
+				note("win:  %x %x %x %x %x %x %x %x", (unsigned)w[i], (unsigned)w[i + 1], (unsigned)w[i + 2], (unsigned)w[i + 3], (unsigned)w[i + 4], (unsigned)w[i + 5], (unsigned)w[i + 6], (unsigned)w[i + 7]);
+		}
 		raise_ex(&r, &c);
 		f->edi = c.edi, f->esi = c.esi, f->ebx = c.ebx, f->edx = c.edx, f->ecx = c.ecx, f->eax = c.eax;
 		f->ebp = c.ebp, f->eip = c.eip, f->eflags = c.eflags, f->esp = c.esp;

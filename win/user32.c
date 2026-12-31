@@ -49,6 +49,21 @@ static void origin(const struct wnd *w, int *x, int *y, int screen)
 		*y += w->r.t + w->in.t;
 	}
 }
+/* A game that takes the screen by DirectDraw gets its window put over all of it, wherever it was; 0: back again */
+static u32 over_all;
+void dx_window(u32 h, int w, int hh);
+void dx_window(u32 h, int w, int hh)
+{
+	static struct rect was, in;
+	struct wnd *n = h ? wnd_get(h) : NULL, *o = over_all ? wnd_get(over_all) : NULL;
+	if (o) o->r = was, o->in = in;
+	over_all = 0;
+	if (!n || n->parent) return;
+	was = n->r, in = n->in;
+	memset(&n->in, 0, sizeof n->in);
+	n->r = (struct rect){ 0, 0, w, hh };
+	over_all = h;
+}
 static int visible(const struct wnd *w)
 {
 	for (; w; w = w->parent)
@@ -609,7 +624,7 @@ static void mouse(int x, int y, int b)
 	struct wnd *w = capture;
 	int ox, oy;
 	if (!w) {
-		w = of_gem(wind_find((short)x, (short)y));
+		w = dx_screen && over_all && wnd_get(over_all) ? wnd_get(over_all) : of_gem(wind_find((short)x, (short)y));
 		if (!w || (w->style & WS_DISABLED)) {
 			mx = x, my = y;
 			if (!b) mb = b;
@@ -680,6 +695,7 @@ static int vk_of(int s, int e0)
 }
 static int cursor_n;
 static u32 cursor_now = 0x3F00;
+static int pointer_seen(void);
 static int raw_pump(void)                       /* 1: that was all there is to do */
 {
 	static u32 last, e0;
@@ -720,7 +736,7 @@ static int raw_pump(void)                       /* 1: that was all there is to d
 		x = x < 0 ? 0 : x >= screen_w ? screen_w - 1 : x, y = y < 0 ? 0 : y >= screen_h ? screen_h - 1 : y;
 		mouse(x, y, m[2] & 3);
 	}
-	if (dx_screen) dx_arrow(mx, my, cursor_n >= 0 && cursor_now);
+	if (dx_screen) dx_arrow(mx, my, pointer_seen());
 	if (ticks() - last < 500) return 1;
 	last = ticks();
 	return 0;                                       /* now and then GEM is heard as well */
@@ -875,6 +891,8 @@ W static u32 DispatchMessageA(const struct msg *m)
 }
 void film_tell(u32 h, u32 msg, u32 lp);
 void film_tell(u32 h, u32 msg, u32 lp) { post(h, msg, 0, lp); }
+void music_tell(u32 h);
+void music_tell(u32 h) { post(h, 0x3B9, 1, 1); }        /* MM_MCINOTIFY: it went well */
 W static u32 PostMessageA(u32 h, u32 msg, u32 wp, u32 lp) { post(h, msg, wp, lp); return 1; }
 W static void PostQuitMessage(int code) { quitting = teb->tid; quit_code = code; }
 W static u32 SendMessageA(u32 h, u32 msg, u32 wp, u32 lp) { return send(wnd_get(h), msg, wp, lp); }
@@ -1388,10 +1406,20 @@ W static int MapWindowPoints(u32 from, u32 to, s32 *p, u32 n)
 	return ((x - u) & 0xFFFF) | (y - v) << 16;
 }
 W static u32 SetCursorPos(int x, int y) { mx = x, my = y; return 1; }           /* (GEM's pointer stays where the hand has it) */
+static int pointer_seen(void)                   /* what SetCursor said, or else the class of the window */
+{
+	static u32 last;
+	static int blank;
+	struct wnd *r = active ? root_of(active) : NULL;
+	u32 c = cursor_now == 0x3F00 && r && r->c->cursor ? r->c->cursor : cursor_now;
+	if (cursor_n < 0 || !c) return 0;
+	if (c != last) last = c, blank = icon_blank(c);
+	return !blank;
+}
 W static int ShowCursor(u32 yes)
 {
 	int n = cursor_n += yes ? 1 : -1;
-	if (dx_screen) dx_arrow(mx, my, cursor_n >= 0 && cursor_now);
+	if (dx_screen) dx_arrow(mx, my, pointer_seen());
 	if (vh >= 0 && ((yes && n == 0) || (!yes && n == -1))) graf_mouse(yes ? M_ON : M_OFF, NULL);
 	return n;
 }

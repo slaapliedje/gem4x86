@@ -35,6 +35,9 @@ static void go(struct thread *t)
 {
 	struct thread *was = self;
 	if (t == was) return;
+	/* Nobody is interrupted until the other one is there: the timer would come to its stack for that, where it may be waiting
+	 * itself, and write over what it has there. */
+	(void)trap_14_wllllll(X_WINPROC, 6L, 0L, 0L, 0L, 0L, 0L);
 	void *a = fpu_of(was), *b = fpu_of(t);
 	if (fx) __asm__ volatile("fxsave (%0)" : : "r"(a) : "memory");
 	else __asm__ volatile("fnsave (%0)" : : "r"(a) : "memory");
@@ -42,10 +45,10 @@ static void go(struct thread *t)
 	teb = t->teb;
 	u32 sel = (u32)__x86_trap14(0x5613L, (long)teb);        /* X_WINFS */
 	__asm__ volatile("mov %w0, %%fs" : : "r"(sel));
-	slices(t);
 	if (fx) __asm__ volatile("fxrstor (%0)" : : "r"(b));
 	else __asm__ volatile("frstor (%0)" : : "r"(b));
 	strand_swap(&was->esp, t->esp);
+	slices(self);                           /* (here is who was away) */
 }
 static struct thread *next_one(void)            /* the next that may run; this one, if no other */
 {
@@ -102,13 +105,13 @@ W void ExitThread(u32 code)
 	self->over = 1;
 	nthreads--;
 	busy();
-	slices(self);
 	struct thread *t = next_one();
 	if (t == self) win_exit((int)code);
 	go(t);
 }
 static void __attribute__((used)) strand_begin(void)
 {
+	slices(self);
 	__asm__ volatile("fninit; fldcw %0" : : "m"(*(const u16[]){ 0x27F }));
 	for (struct module *m = modules; m; m = m->next)        /* __declspec(thread) */
 		if (m->tlsdir) {

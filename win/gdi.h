@@ -55,6 +55,7 @@ u32 sys_color(int i);
 HANDLE sys_brush(int i);
 HANDLE stock(int i);
 HANDLE icon_load(const u8 *bits, u32 size, int w, int h);
+int icon_blank(HANDLE icon);
 void icon_draw(struct dc *d, int x, int y, HANDLE icon, int w, int h);
 int rect_and(struct rect *r, const struct rect *a);     /* anything left? */
 #endif

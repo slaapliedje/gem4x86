@@ -30,14 +30,14 @@ It is young: expect faults, and do not try it on a disk whose contents you need.
 - **A control panel** with modules for sound, network, clock, joystick and 22 keyboard layouts
 - **A games launcher** for the old games you own at GOG, sorted by what your PC can run, and DOS games with a joystick,
   at the right speed, and over the network ([how](docs/games.md))
-- **New in 0.4.1:** Ultima II, V, VII and VIII, Quake with 3dfx graphics, and USB game pads that can be plugged in at any time
+- **New in 0.4.2:** a fix for random crashes in Windows games, and Total Annihilation. All [changes](CHANGELOG.md)
 
 | Programs | How |
 |---|---|
 | Written for gem4x86 | Compiled with the [SDK](https://github.com/slaapliedje/tosx86-sdk) |
 | Many for the Atari ST | Their 68000 code is emulated, their system calls are answered by the PC's own code. Many games too, with a joystick on the arrow keys ([how](docs/programs.md#atari-st-games)) |
 | Many for DOS | Straight on the processor, held back to the speed a game wants ([how](docs/games.md)) |
-| The first ones for Windows 9x | Straight on the processor, with our own Windows functions and a little DirectX. Unreal Tournament, Quake and the first two Myths run on a Voodoo 3 ([what else that needs](docs/programs.md#windows)) |
+| The first ones for Windows 9x | Straight on the processor, with our own Windows functions and a little DirectX. Unreal Tournament, Quake and the first two Myths run on a Voodoo 3 ([what else that needs](docs/programs.md#windows)), and Total Annihilation without 3dfx |
 
 What we have tried, and what does not run: [docs/programs.md](docs/programs.md), and for games the
 [compatibility list](https://slaapliedje.github.io/gem4x86-compatibility/).
@@ -46,7 +46,7 @@ What we have tried, and what does not run: [docs/programs.md](docs/programs.md),
 
 **The quick way:** the disk image from the [releases](https://github.com/slaapliedje/gem4x86/releases). In QEMU:
 
-    qemu-system-i386 -m 64 -rtc base=localtime -drive file=gem4x86-0.4.1.img,format=raw,if=ide \
+    qemu-system-i386 -m 64 -rtc base=localtime -drive file=gem4x86-0.4.2.img,format=raw,if=ide \
         -device intel-hda -device hda-output -netdev user,id=n -device rtl8139,netdev=n
 
 On a real PC: [docs/install.md](docs/install.md).

@@ -375,6 +375,8 @@ W static u32 dd_getmode(void *o, u8 *d)
 	pixfmt(d + 72, bpp);
 	return 0;
 }
+void dx_window(u32 h, int w, int hh);           /* user32.c */
+static u32 dd_owner;                            /* the window that has the screen, by SetCooperativeLevel */
 W static u32 dd_setmode(void *o, u32 w, u32 h, u32 bpp)
 {
 	(void)o;
@@ -384,16 +386,23 @@ W static u32 dd_setmode(void *o, u32 w, u32 h, u32 bpp)
 	if (dd.on && dd.bpp != (int)bpp) dd_leave();
 	dd.w = (int)w, dd.h = (int)h, dd.bpp = (int)bpp;
 	if (!dd_take()) { dd.w = 0; return DDERR(120); }
+	if (dd_owner) dx_window(dd_owner, dd.w, dd.h);
 	return 0;
 }
 W static u32 dd_setmode2(void *o, u32 w, u32 h, u32 bpp, u32 hz, u32 f) { (void)hz, (void)f; return dd_setmode(o, w, h, bpp); }
-W static u32 dd_restore(void *o) { (void)o; dd_leave(); dd.w = dd.h = dd.bpp = 0; return 0; }
+W static u32 dd_restore(void *o) { (void)o; dd_leave(); dd.w = dd.h = dd.bpp = 0; dx_window(0, 0, 0); return 0; }
 W static u32 dd_hz(void *o, u32 *f) { (void)o; *f = 60; return 0; }
 W static u32 dd_line(void *o, u32 *l) { (void)o; *l = ticks() * 30 % 500; return 0; }
 W static u32 dd_blank(void *o, u32 *yes) { (void)o; *yes = ticks() % 16 < 2; return 0; }
 W static u32 dd_wait(void *o, u32 f, u32 ev) { (void)o, (void)f, (void)ev; relax(1); return 0; }
 W static u32 dd_mem(void *o, void *caps, u32 *all, u32 *fr) { (void)o, (void)caps; if (all) *all = 4u << 20; if (fr) *fr = 4u << 20; return 0; }
-W static u32 dd_level(void *o, u32 w, u32 how) { (void)o, (void)w, (void)how; return 0; }
+W static u32 dd_level(void *o, u32 w, u32 how)
+{
+	(void)o;
+	dd_owner = how & 0x11 ? w : 0;                  /* full screen, exclusive */
+	dx_window(dd.w ? dd_owner : 0, dd.w, dd.h);
+	return 0;
+}
 W static u32 dd_who(void *o, u8 *id, u32 f)     /* DDDEVICEIDENTIFIER */
 {
 	(void)o, (void)f;
@@ -795,23 +804,32 @@ int film_screen(u8 **fb, int *pitch, int *w, int *h)
 	*fb = dd.fb + dd.oy * dd.pitch + dd.ox * 2, *pitch = dd.pitch, *w = dd.w, *h = dd.h;
 	return 1;
 }
-static struct dsb *film;
-int film_voice(u8 *ring, u32 bytes, u32 freq)   /* NULL: no more */
+static struct dsb *voice[2];                    /* a film's, and the music's (music.c) */
+int dx_voice(int which, u8 *ring, u32 bytes, u32 freq);
+int dx_voice(int which, u8 *ring, u32 bytes, u32 freq)  /* NULL: no more */
 {
-	if (film) {
+	struct dsb *v = voice[which];
+	if (v) {
 		struct dsb **q = &ds.all;
-		film->playing = 0;
-		while (*q && *q != film) q = &(*q)->next;
-		if (*q) *q = film->next;
-		free(film), film = NULL;
+		v->playing = 0;
+		while (*q && *q != v) q = &(*q)->next;
+		if (*q) *q = v->next;
+		free(v), voice[which] = NULL;
 	}
-	if (!ring || (!ds.on && !ds_start(22050)) || !(film = calloc(1, sizeof *film))) return 0;
-	film->data = ring, film->len = bytes, film->freq = freq, film->chans = 2, film->bits = 16, film->loop = 1;
-	gains(film);
-	film->next = ds.all, ds.all = film, film->playing = 1;
+	if (!ring || (!ds.on && !ds_start(22050)) || !(v = calloc(1, sizeof *v))) return 0;
+	v->data = ring, v->len = bytes, v->freq = freq, v->chans = 2, v->bits = 16, v->loop = 1;
+	gains(v);
+	v->next = ds.all, ds.all = v, v->playing = 1, voice[which] = v;
 	return 1;
 }
-u32 film_at(void) { return film ? film->at : 0; }       /* the frame that is mixed next, 70 ms before it is heard */
+u32 dx_voice_at(int which);
+u32 dx_voice_at(int which) { return voice[which] ? voice[which]->at : 0; }      /* the frame that is mixed next, 70 ms before it is heard */
+void dx_voice_gain(int which, int l, int r);
+void dx_voice_gain(int which, int l, int r) { if (voice[which]) voice[which]->gl = l, voice[which]->gr = r; }
+u32 dx_rate(void);
+u32 dx_rate(void) { return ds.on ? ds.rate : 22050; }
+int film_voice(u8 *ring, u32 bytes, u32 freq) { return dx_voice(0, ring, bytes, freq); }
+u32 film_at(void) { return dx_voice_at(0); }
 
 /* The same by CoCreateInstance: 1, if it is one of these */
 u32 dx_class(const void *id, void **to);
@@ -831,6 +849,20 @@ struct fn quartz_fns[1] = { F(AMGetErrorTextA) };
 struct fn ddraw_fns[3] = { F(DirectDrawEnumerateExA), F(DirectDrawCreate), F(DirectDrawEnumerateA) };
 struct fn dsound_fns[4] = { F(DirectSoundCreate), F(DirectSoundEnumerateA), { "#1", DirectSoundCreate }, { "#2", DirectSoundEnumerateA } };
 struct fn dinput_fns[1] = { F(DirectInputCreateA) };
+
+/* ---- DirectPlay: there is no network for Windows programs yet, and nobody has started this one from a lobby -------------- */
+W static u32 dpl_none(void *o, u32 a, void *b, u32 *n) { (void)o, (void)a, (void)b, (void)n; return 0x8877042E; }      /* DPERR_NOTLOBBIED */
+W static u32 dpl_none5(void *o, u32 a, u32 b, u32 c, u32 d) { (void)o, (void)a, (void)b, (void)c, (void)d; return 0x8877042E; }
+W static u32 dpl_none6(void *o, u32 a, u32 b, u32 c, u32 d, u32 e) { (void)o, (void)a, (void)b, (void)c, (void)d, (void)e; return 0x8877042E; }
+W static u32 dpl_none7(void *o, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) { (void)o, (void)a, (void)b, (void)c, (void)d, (void)e, (void)f; return 0x8877042E; }
+/* connect, create an address, enumerate one, its types, the programs; settings, a message; start, send, set, event */
+static const void *const dpl_v[] = { T(pal_qi), T(com_addref), T(di_release), T(ni4), T(dpl_none7), T(dpl_none5), T(dpl_none5), T(dpl_none), T(dpl_none),
+	T(dpl_none6), T(dpl_none5), T(dpl_none5), T(dpl_none), T(ni4) };
+static struct com dpl_1 = { dpl_v, 0 };
+W static u32 DirectPlayLobbyCreateA(void *g, void **to, void *x, void *d, u32 n) { (void)g, (void)x, (void)d, (void)n; dpl_1.refs++; *to = &dpl_1; return 0; }
+W static u32 DirectPlayCreate(void *g, void **to, void *x) { (void)g, (void)x; *to = NULL; return 0x88770118; }         /* DPERR_UNAVAILABLE */
+W static u32 DirectPlayEnumerateA(u32 fn, void *x) { (void)fn, (void)x; return 0; }
+struct fn dplayx_fns[6] = { { "#1", DirectPlayCreate }, { "#2", DirectPlayEnumerateA }, { "#4", DirectPlayLobbyCreateA }, F(DirectPlayCreate), F(DirectPlayEnumerateA), F(DirectPlayLobbyCreateA) };
 
 /* ---- WSOCK32, by number and name: there is no network for Windows programs yet, and it says so at the start ------------- */
 W static u32 ws_start(u32 v, void *d) { (void)v, (void)d; return 10091; }      /* WSASYSNOTREADY */

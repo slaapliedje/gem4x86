@@ -110,7 +110,10 @@ static struct seg *seg(u32 sel)
 /* Such a program copies the interrupt table, too (SIDT), changes gates in its copies and loads one or the other (LIDT).
  * What it sees at the processor's table is this one, with its handlers as we know them. */
 u8 *linear(u32 a);
-static u16 idt[256][4], idt_was[256][4];
+static u16 idt[256][4];
+#ifdef TRACE
+static u16 idt_was[256][4];
+#endif
 static u32 see_idt(u32 at)              /* the address a segment is to have: this table's, if it is the processor's */
 {
 #ifndef __arm__
@@ -125,7 +128,9 @@ static u32 see_idt(u32 at)              /* the address a segment is to have: thi
 		idt[n][2] = 0xE600;
 		idt[n][3] = 0;
 	}
+#ifdef TRACE
 	memcpy(idt_was, idt, sizeof idt);
+#endif
 	return (u32)idt;
 #else
 	return at;

@@ -352,7 +352,7 @@ W static u32 nt4(u32 a, u32 b, u32 c, u32 d) { (void)a, (void)b, (void)c, (void)
 W static u32 nt5(u32 a, u32 b, u32 c, u32 d, u32 e) { (void)a, (void)b, (void)c, (void)d, (void)e; return fail(120); }
 W static u32 nt11(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f, u32 g, u32 h, u32 i, u32 j, u32 k) { (void)a, (void)b, (void)c, (void)d, (void)e, (void)f, (void)g, (void)h, (void)i, (void)j, (void)k; return fail(120); }
 struct fn advapi32_fns[] = {
-	F(RegEnumKeyA), F(RegEnumValueA), F(RegConnectRegistryA), { "FreeSid", nt1 }, { "EqualSid", nt2 }, { "SetSecurityDescriptorOwner", nt3 }, { "OpenThreadToken", nt4 }, { "GetTokenInformation", nt5 }, { "AllocateAndInitializeSid", nt11 },
+	F(RegEnumKeyA), F(RegEnumValueA), F(RegConnectRegistryA), { "FreeSid", nt1 }, { "RegFlushKey", nt1 }, { "EqualSid", nt2 }, { "SetSecurityDescriptorOwner", nt3 }, { "OpenThreadToken", nt4 }, { "GetTokenInformation", nt5 }, { "AllocateAndInitializeSid", nt11 },
 	F(RegQueryValueA),
 	F(RegOpenKeyA), F(RegOpenKeyExA), F(RegCreateKeyExW), F(RegOpenKeyExW), F(RegSetValueExW), F(RegQueryValueExW), F(RegEnumKeyExA), F(RegCreateKeyA), F(RegCreateKeyExA), F(RegCloseKey), F(RegSetValueExA), F(RegQueryValueExA), F(RegDeleteValueA), F(RegDeleteKeyA),
 	F(RegQueryInfoKeyA), F(GetUserNameA), { "OpenProcessToken", no3 }, { "LookupPrivilegeValueA", no3 }, { "AdjustTokenPrivileges", no6 },
@@ -366,8 +366,8 @@ W u32 timeSetEvent(u32 ms, u32 res, u32 fn, u32 user, u32 how);  /* threads.c */
 W u32 timeKillEvent(u32 id);
 W static u32 mm0(void) { return 0; }                    /* no joysticks, no mixers */
 W static u32 mm1(u32 a) { (void)a; return 0; }
-W static u32 bad2(u32 a, u32 b) { (void)a, (void)b; return 6; }         /* MMSYSERR_NODRIVER */
-W static u32 bad3(u32 a, u32 b, u32 c) { (void)a, (void)b, (void)c; return 6; }
+W static u32 bad2(u32 a, u32 b) { (void)a, (void)b; return 6; }
+W static u32 bad3(u32 a, u32 b, u32 c) { (void)a, (void)b, (void)c; return 6; }         /* MMSYSERR_NODRIVER */
 W static u32 mci4(u32 a, u32 b, u32 c, u32 d) { (void)a, (void)b, (void)c, (void)d; return 266; }       /* MCIERR_CANNOT_LOAD_DRIVER */
 /* Little sounds of buttons: not yet */
 W static u32 PlaySoundA(const char *n, u32 inst, u32 how) { (void)n, (void)inst, (void)how; return 0; }
@@ -375,7 +375,7 @@ W static u32 sndPlaySoundA(const char *n, u32 how) { (void)n, (void)how; return 
 W static u32 mciGetErrorStringA(u32 e, char *to, u32 n) { snprintf(to, n, "MCI error %u", (unsigned)e); return 1; }
 W static u32 waveOutGetID(u32 h, u32 *id) { (void)h; *id = 0; return 0; }
 struct fn winmm_fns[] = { F(mciGetErrorStringA), F(waveOutGetID), F(sndPlaySoundA), F(PlaySoundA), { "midiOutGetNumDevs", mm0 }, F(timeGetTime), { "timeBeginPeriod", mm1 }, F(timeSetEvent), F(timeKillEvent), { "timeEndPeriod", mm1 }, { "joyGetNumDevs", mm0 }, { "joyGetPosEx", bad2 }, { "joyGetDevCapsA", bad3 },
-	{ "mixerGetNumDevs", mm0 }, { "auxGetNumDevs", mm0 }, { "auxSetVolume", bad2 }, { "auxGetDevCapsA", bad3 }, { "mciSendCommandA", mci4 }, { "mixerGetDevCapsA", bad3 },
+	{ "mixerGetNumDevs", mm0 }, { "mciSendCommandA", mci4 }, { "mixerGetDevCapsA", bad3 },
 	{ "mixerGetLineInfoA", bad3 }, { "mixerSetControlDetails", bad3 }, { "mixerGetControlDetailsA", bad3 }, };
 
 W static u32 zero0(void) { return 0; }
