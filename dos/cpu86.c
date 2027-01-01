@@ -91,6 +91,19 @@ static u32 tick_at, ins_tick, per_tick = 20000, budget, check, measured;
 #define CHECK 1024                      /* instructions between looks at the timer */
 
 /* ---- memory ----------------------------------------------------------------------------------------------------- */
+/* The x86's words are little-endian; on a big-endian host (dos4v4's 68080) they are turned round on the way. */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define LE16(v) __builtin_bswap16(v)
+#define LE32(v) __builtin_bswap32(v)
+#else
+#define LE16(v) (v)
+#define LE32(v) (v)
+#endif
+static inline u32 ld16(const u8 *p) { u16 v; memcpy(&v, p, 2); return LE16(v); }
+static inline u32 ld32(const u8 *p) { u32 v; memcpy(&v, p, 4); return LE32(v); }
+static inline void st16(u8 *p, u32 v) { u16 w = LE16((u16)v); memcpy(p, &w, 2); }
+static inline void st32(u8 *p, u32 v) { v = LE32(v); memcpy(p, &v, 4); }
+
 
 static void pages(void)
 {
@@ -185,8 +198,8 @@ static u32 rd_high(u32 lin, int n)
 {
 	u32 v = 0;
 	if (lin >= 0x110000u && lin <= ~0u - 3) {
-		memcpy(&v, host(lin, n, 0), (size_t)n);
-		return v;
+		const u8 *p = host(lin, n, 0);
+		return n == 4 ? ld32(p) : n == 2 ? ld16(p) : *p;
 	}
 	for (int i = 0; i < n; i++) {
 		u32 a = lin + (u32)i;
@@ -198,7 +211,13 @@ static u32 rd_high(u32 lin, int n)
 static void wr_high(u32 lin, int n, u32 v)
 {
 	if (lin >= 0x110000u && lin <= ~0u - 3) {
-		memcpy(host(lin, n, 1), &v, (size_t)n);
+		u8 *p = host(lin, n, 1);
+		if (n == 4)
+			st32(p, v);
+		else if (n == 2)
+			st16(p, v);
+		else
+			*p = (u8)v;
 		return;
 	}
 	for (int i = 0; i < n; i++) {
@@ -217,14 +236,7 @@ static u32 rdlin(u32 lin, int n)
 		const u8 *p = at(lin);
 		if (n == 1)
 			return *p;
-		if (n == 2) {
-			u16 v;
-			memcpy(&v, p, 2);
-			return v;
-		}
-		u32 v;
-		memcpy(&v, p, 4);
-		return v;
+		return n == 2 ? ld16(p) : ld32(p);
 	}
 	u32 v = 0;
 	for (int i = 0; i < n; i++)
@@ -246,11 +258,10 @@ static void wrlin(u32 lin, int n, u32 v)
 		u8 *p = at(lin);
 		if (n == 1)
 			*p = (u8)v;
-		else if (n == 2) {
-			u16 w = (u16)v;
-			memcpy(p, &w, 2);
-		} else
-			memcpy(p, &v, 4);
+		else if (n == 2)
+			st16(p, v);
+		else
+			st32(p, v);
 		return;
 	}
 	for (int i = 0; i < n; i++)
