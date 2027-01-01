@@ -149,6 +149,7 @@ void arch_setmode(ULONG a, ULONG len, int mode) { (void)a; (void)len; (void)mode
 int arch_getmode(ULONG a) { (void)a; return 0; }
 int arch_view(int all) { (void)all; return 0; }
 void arch_tlbflush(void) { }
+void arch_code(const void *p, ULONG len) { (void)p; (void)len; }
 _Noreturn void arch_reboot(bool cold) { printf("REBOOT (%s)\n", cold ? "cold" : "warm"); exit(3); }
 void arch_putc(int c) { putchar(c); }
 void arch_logc(int c) { putchar(c); }

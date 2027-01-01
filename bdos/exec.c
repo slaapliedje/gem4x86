@@ -20,6 +20,7 @@ static struct pdx pdxs[NUMPDS + 8];
 
 extern const uchar m68k_prg[], m68k_prg_end[], dos_prg[], dos_prg_end[], win_prg[], win_prg_end[];
 extern unsigned long blob_move;         /* they may be elsewhere than they were linked for (arch/pc/pc.c) */
+extern void arch_code(const void *p, unsigned long len);  /* include/tos/arch.h: the instruction cache, after a load */
 
 static struct { OFD *file; char *env; PD *pd; } load;   /* under way: exec_undo */
 static struct src { OFD *file; const uchar *p, *end; } src;
@@ -248,6 +249,7 @@ static long loadprg(const char *path, const char *tail, const char *env)
 	if (!h[26] && !h[27] && relocate(base, tlen + dlen) < 0)
 		return undo(EPLFMT);
 	memset(base + tlen + dlen, 0, blen);
+	arch_code(base, tlen + dlen);
 	if (load.file)
 		f_drop(load.file);
 	load.file = 0;

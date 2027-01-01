@@ -34,6 +34,7 @@ void arch_setmode(ULONG a, ULONG len, int mode);
 int arch_getmode(ULONG a);
 int arch_view(int all);         /* the page tables with every program's memory open, or the usual ones; 0: there is one set */
 void arch_tlbflush(void);
+void arch_code(const void *p, ULONG len);  /* new code written there (a loaded program): the instruction cache on ARM; nothing on x86 */
 /* FPU and SSE registers, one copy per process (arch/pc/cpu.c; no-ops hosted).
  * Areas are ARCH_FPU_SIZE bytes, 16-aligned. */
 #define ARCH_FPU_SIZE 512

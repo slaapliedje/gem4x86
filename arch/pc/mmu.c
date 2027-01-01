@@ -121,6 +121,9 @@ volatile void *mmu_map_io(ULONG a, ULONG len)
 	return (volatile void *)(uintptr_t)a;
 }
 
+/* The x86 keeps its instruction cache in step with writes itself. */
+void arch_code(const void *p, ULONG len) { (void)p; (void)len; }
+
 void arch_tlbflush(void)
 {
 	if (!paging)
