@@ -65,6 +65,12 @@ static u32 slim[6];                     /* the segments' limits */
 static u8 sx[6], sbig[6];               /* 1 expands down, 2 a null selector; its B or D bit */
 static int pm, c32, ss32;               /* protected mode; the code's and the stack's 32 bits */
 static u32 ldt[VM_NLDT][2];             /* the program's descriptors, as X_VMLDT has them */
+/* Functions that most instructions don't need (0F-prefixed ones, group 3, strings, protected mode's segments,
+ * exceptions, the runner's ports) go out of the way of the rest: on a 68080 the busy part must fit its instruction cache,
+ * 32 KB and direct-mapped, or exec1 and the helpers it calls for every operand take the same cache lines and push each
+ * other out (dos4v4 measured a "mov ax,bx" at 10.4 us on the V4, 2.6 us with this). Nothing changes in what they do. */
+#define COLD __attribute__((cold, noinline))
+
 static u32 ram_lo, ram_hi;              /* the runner's memory, for protected mode */
 static u32 lres, lcv, lazy;             /* lazy: the arithmetic flags come from lres and lcv */
 static int ltop;                        /* 7, 15 or 31 */
@@ -105,7 +111,7 @@ static inline void st16(u8 *p, u32 v) { u16 w = LE16((u16)v); memcpy(p, &w, 2); 
 static inline void st32(u8 *p, u32 v) { v = LE32(v); memcpy(p, &v, 4); }
 
 
-static void pages(void)
+static COLD void pages(void)
 {
 	for (u32 i = 0; i < 272; i++)
 		pg[i] = (u8 *)(uintptr_t)(pg_mem + (i & 255) * 4096u);      /* above 1 MB: the A20 line is off */
@@ -152,7 +158,7 @@ static _Noreturn void leave(long why)
 /* What the processor would refuse with #GP: the runner sees it as VM_INSN, as on the PC (v86.c's simple() knows it not) */
 static _Noreturn void gp(void) { leave(VM_INSN); }
 
-static _Noreturn void pm_fault(u32 vec, u32 err)        /* protected mode: for the runner's dpmi.c */
+static COLD _Noreturn void pm_fault(u32 vec, u32 err)        /* protected mode: for the runner's dpmi.c */
 {
 	if (vec == 13)
 		leave(VM_INSN);                 /* (err 0, as dpmi.c takes it) */
@@ -161,7 +167,7 @@ static _Noreturn void pm_fault(u32 vec, u32 err)        /* protected mode: for t
 	leave(VM_TRAP);
 }
 
-static _Noreturn void page_fault(u32 lin, int write)
+static COLD _Noreturn void page_fault(u32 lin, int write)
 {
 	U->addr = lin;
 	U->vec = 14;
@@ -269,7 +275,7 @@ static void wrlin(u32 lin, int n, u32 v)
 }
 
 /* beyond the segment's limit: #GP in real mode (for the runner, as v86 mode has it), #SS or #GP in protected */
-static void lim_slow(int s, u32 off, int n)
+static COLD void lim_slow(int s, u32 off, int n)
 {
 	if (sx[s] == 1) {                       /* expanding down: above the limit, up to 64 KB or 4 GB */
 		u32 top = sbig[s] ? ~0u : 0xFFFFu;
@@ -321,7 +327,7 @@ static void real_seg(int s, u32 v)
 }
 
 /* a segment register in the moment of protected mode: from the program's GDT; 0 for one that isn't there */
-static void pe_seg(int s, u32 v)
+static COLD void pe_seg(int s, u32 v)
 {
 	u32 d = gdt + (v & 0xFFF8), lo = 0, hi = 0;
 	sel[s] = v & 0xFFFF;
@@ -338,7 +344,7 @@ static void pe_seg(int s, u32 v)
 
 /* A selector's descriptor, from the program's table (and 40h, the BIOS's data, as the PC's kernel has it): its high
  * word, 0 if there is none */
-static u32 descriptor(u32 v, u32 *base, u32 *limit)
+static COLD u32 descriptor(u32 v, u32 *base, u32 *limit)
 {
 	u32 lo, hi;
 	v &= 0xFFFF;
@@ -361,7 +367,7 @@ static u32 descriptor(u32 v, u32 *base, u32 *limit)
 }
 
 /* Protected mode: v into segment register s, as the processor checks it; false (fault 0), or the fault */
-static int pm_seg(int s, u32 v, int fault)
+static COLD int pm_seg(int s, u32 v, int fault)
 {
 	u32 base = 0, limit = 0, hi, err = v & 0xFFFC;
 	v &= 0xFFFF;
@@ -696,7 +702,7 @@ static u32 pop(int n)
 	return v;
 }
 
-static void vector(u32 n)               /* as v86.c's vector() */
+static COLD void vector(u32 n)               /* as v86.c's vector() */
 {
 	push((flags() & 0xFFFF) | 2, 2);
 	push(sel[CS], 2);
@@ -707,7 +713,7 @@ static void vector(u32 n)               /* as v86.c's vector() */
 	setseg(CS, rdlin(n * 4 + 2, 2));
 }
 
-static _Noreturn void exc(u32 n)        /* an exception: at the instruction, through its vector */
+static COLD _Noreturn void exc(u32 n)        /* an exception: at the instruction, through its vector */
 {
 	if (pm)
 		pm_fault(n, 0);
@@ -786,7 +792,7 @@ static u32 pit_part(void)               /* how much of the tick has gone, of 596
 	return p > 5965 ? 5965 : p;
 }
 
-static int pit_quick(int in, u32 port)
+static COLD int pit_quick(int in, u32 port)
 {
 	u32 v;
 	switch (port & 0xFFFF) {
@@ -844,7 +850,7 @@ latch:                  v = U->pitcount + (hz200() - U->pithz) * 5966 + pit_part
  * clock goes on with it */
 static u32 waited;
 
-static int vga_quick(u32 op)
+static COLD int vga_quick(u32 op)
 {
 	u32 p = R[EDX] & 0xFFFF, v;
 	if (!soft_vga || !vga_on() || p < 0x3C0 || p > 0x3DA)
@@ -889,7 +895,7 @@ static inline void pc_ports(void)
 #endif
 }
 
-static _Noreturn void port_insn(void)   /* for the runner; waiting for the retrace is not counted */
+static COLD _Noreturn void port_insn(void)   /* for the runner; waiting for the retrace is not counted */
 {
 	if ((R[EDX] & 0xFFFF) == 0x3DA)
 		ins_tick = ins_tick > 6 ? ins_tick - 6 : 0;
@@ -898,7 +904,7 @@ static _Noreturn void port_insn(void)   /* for the runner; waiting for the retra
 
 /* ---- strings ---------------------------------------------------------------------------------------------------- */
 
-static void string(u32 op)
+static COLD void string(u32 op)
 {
 	int n = op & 1 ? msz : 1, src = segov >= 0 ? segov : DS;
 	u32 d = fl & DF ? (u32)-n : (u32)n;
@@ -954,7 +960,7 @@ static u32 bitop(u32 op, u32 v, u32 b, int n)  /* BT BTS BTR BTC; v the operand,
 	}
 }
 
-static void bits_rm(u32 op, u32 b, int byreg)  /* the operand: a register, or memory with b's further words */
+static COLD void bits_rm(u32 op, u32 b, int byreg)  /* the operand: a register, or memory with b's further words */
 {
 	int n = msz;
 	if (!misreg && byreg) {
@@ -1006,7 +1012,7 @@ static void imul_flags(s64 full, u32 r, int n)
 	setres(r, n * 8 - 1, c, c, 0);
 }
 
-static u32 imul2(u32 a, u32 b, int n)
+static COLD u32 imul2(u32 a, u32 b, int n)
 {
 	s64 x = n == 2 ? (s16)a : (s32)a, y = n == 2 ? (s16)b : (s32)b, p = x * y;
 	u32 r = (u32)p & mask(n);
@@ -1014,7 +1020,7 @@ static u32 imul2(u32 a, u32 b, int n)
 	return r;
 }
 
-static void twobyte(void)
+static COLD void twobyte(void)
 {
 	u32 op = fetch8(), v, r;
 	int n = msz;
@@ -1196,7 +1202,7 @@ static void twobyte(void)
 
 /* ---- one instruction -------------------------------------------------------------------------------------------- */
 
-static void group3(int n)               /* F6, F7 */
+static COLD void group3(int n)               /* F6, F7 */
 {
 	u32 v = getrm(n), m = mask(n), top = (u32)n * 8 - 1;
 	switch (mreg) {
@@ -1731,7 +1737,7 @@ static void exec1(void)
 /* ---- the loop --------------------------------------------------------------------------------------------------- */
 
 /* false: protected mode, and its CS or SS is no good (VM_TRAP, #GP, as v86.c's run_pm) */
-static int load(struct vm86 *u)
+static COLD int load(struct vm86 *u)
 {
 	R[EAX] = u->eax; R[EBX] = u->ebx; R[ECX] = u->ecx; R[EDX] = u->edx;
 	R[ESI] = u->esi; R[EDI] = u->edi; R[EBP] = u->ebp; R[ESP] = u->esp;
@@ -1763,7 +1769,7 @@ static int load(struct vm86 *u)
 	return 1;
 }
 
-static void store(struct vm86 *u)
+static COLD void store(struct vm86 *u)
 {
 	u->eax = R[EAX]; u->ebx = R[EBX]; u->ecx = R[ECX]; u->edx = R[EDX];
 	u->esi = R[ESI]; u->edi = R[EDI]; u->ebp = R[EBP]; u->esp = R[ESP];
@@ -1797,6 +1803,8 @@ static void timing(void)
 }
 
 #ifndef CPU86_TEST
+void cpu86_bounds(unsigned int lo, unsigned int hi) { ram_lo = lo; ram_hi = hi; }
+
 static long bounds(void)                /* in supervisor mode: the system's variables */
 {
 	ram_hi = *(volatile u32 *)0x42E;        /* phystop */

@@ -24,6 +24,10 @@ void cpu86_ldt(unsigned int n, unsigned int lo, unsigned int hi);
 /* X_VMEMS: the 64 KB at v (an address in u->mem) are the four 16 KB pages at p[0..3]; 0: what was there */
 void cpu86_ems(unsigned int v, const unsigned int *p);
 
+/* The memory that protected-mode programs may reach, where a host, not TOS, has it (dos4v4): set before the first
+ * cpu86_run, TOS's _membot and phystop aren't asked */
+void cpu86_bounds(unsigned int lo, unsigned int hi);
+
 /* what it needs from its runner: the 200 Hz timer */
 unsigned int hz200(void);
 #endif

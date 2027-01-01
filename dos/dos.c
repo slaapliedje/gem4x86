@@ -863,6 +863,26 @@ static void fcb_path(const u8 *f, char *o)
 	*o = 0;
 }
 
+/* GEMDOS has written a search's answer into the program's DTA in the host's byte order: time, date and size go into
+ * the program's (le.h) on a big-endian host (dos4v4's 68080). The 21 bytes before are GEMDOS's own. */
+static long found(long r)
+{
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+	if (r == 0) {
+		u8 *d = PTR(dta_s, dta_o);
+		u16 t, dt;
+		u32 n;
+		memcpy(&t, d + 22, 2);
+		memcpy(&dt, d + 24, 2);
+		memcpy(&n, d + 26, 4);
+		wr16(d + 22, t);
+		wr16(d + 24, dt);
+		wr32(d + 26, n);
+	}
+#endif
+	return r;
+}
+
 static int fcb_found(u32 o)             /* the answer of a search, as a block in the DTA */
 {
 	static _DTA d;
@@ -1308,8 +1328,8 @@ static int dos21(void)
 	}
 	case 0x4C: return finish(AL, 0, 0);
 	case 0x4D: SETAX(exitcode); exitcode = 0; set_carry(0); break;
-	case 0x4E: return result(Fsfirst(path(cpu.ds, DX), (short)(CX & 0x3F)));
-	case 0x4F: return result(Fsnext());
+	case 0x4E: return result(found(Fsfirst(path(cpu.ds, DX), (short)(CX & 0x3F))));
+	case 0x4F: return result(found(Fsnext()));
 	case 0x50: psp = BX; break;
 	case 0x51: case 0x62: SET16(cpu.ebx, psp); break;
 	case 0x52: cpu.es = DATA; SET16(cpu.ebx, 0x26); break;
