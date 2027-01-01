@@ -132,6 +132,7 @@ struct usbhc *uhci_probe(const struct pcidev *d);
 struct usbhc *ohci_probe(const struct pcidev *d);
 struct usbhc *ehci_probe(const struct pcidev *d);
 struct usbhc *xhci_probe(const struct pcidev *d);
+struct usbhc *xhci_mmio(volatile UBYTE *regs);  /* one whose registers are there already (gem4pi's Pi 5) */
 
 /* Zeroed pages the controllers share with us, from the memory below 640 KB. */
 void *dma_alloc(ULONG bytes);
@@ -139,9 +140,23 @@ void *dma_alloc(ULONG bytes);
 /* A key as a PC keyboard's set 1 has it (arch/pc/pc.c); e0: the extended ones. */
 void pc_key(UBYTE code, bool e0, bool released);
 
+#ifdef __arm__
+/* ARM (gem4pi): the controller's memory is normal memory, its registers device memory, and the two are not kept in
+ * order with each other: what was written for it is out before a register says "go", and a register that says
+ * "done" is read before what it wrote (as Linux's writel and readl). */
+#define barrier() __asm__ volatile("dsb" : : : "memory")
+static inline ULONG mmio_r(volatile UBYTE *b, ULONG r)
+{
+	ULONG v = *(volatile ULONG *)(volatile void *)(b + r);
+	barrier();
+	return v;
+}
+static inline void mmio_w(volatile UBYTE *b, ULONG r, ULONG v) { barrier(); *(volatile ULONG *)(volatile void *)(b + r) = v; }
+#else
 static inline ULONG mmio_r(volatile UBYTE *b, ULONG r) { return *(volatile ULONG *)(volatile void *)(b + r); }
 static inline void mmio_w(volatile UBYTE *b, ULONG r, ULONG v) { *(volatile ULONG *)(volatile void *)(b + r) = v; }
-static inline ULONG bus(const volatile void *p) { return (ULONG)(uintptr_t)p; }
 #define barrier() __asm__ volatile("" : : : "memory")
+#endif
+static inline ULONG bus(const volatile void *p) { return (ULONG)(uintptr_t)p; }
 
 #endif

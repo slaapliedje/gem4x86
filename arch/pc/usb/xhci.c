@@ -186,7 +186,11 @@ static bool wait_for(struct xhci *x, volatile bool *flag, ULONG ticks)
 		arch_irq_restore(f);
 		if (sv.hz_200 - t0 > ticks)
 			return false;
+#if defined(__i386__) || defined(__x86_64__)
 		__asm__ volatile("pause");
+#else
+		__asm__ volatile("yield");
+#endif
 	}
 	return true;
 }
@@ -497,18 +501,28 @@ static int port_reset(struct usbhc *hc, int port)
 	}
 }
 
+#ifndef __arm__
 struct usbhc *xhci_probe(const struct pcidev *d)
+{
+	ULONG size, a = pci_bar(d, 0, NULL, &size);
+	volatile UBYTE *c = a ? mmu_map_io(a, size > 0x10000 ? 0x10000 : size) : NULL;
+	if (!c)
+		return NULL;
+	pci_enable(d, PCI_CMD_MEM | PCI_CMD_MASTER);
+	return xhci_mmio(c);
+}
+#endif
+
+/* A controller at c, its registers mapped (a PCI card's, or the Pi 5's in RP1, gem4pi); DMA addresses are bus(). */
+struct usbhc *xhci_mmio(volatile UBYTE *c)
 {
 	static struct xhci xs[4];
 	static struct usbhc hs[4];
 	static char names[4][8];
 	static int n;
-	ULONG size, a = pci_bar(d, 0, NULL, &size);
-	volatile UBYTE *c = a ? mmu_map_io(a, size > 0x10000 ? 0x10000 : size) : NULL;
-	if (n == 4 || !c)
+	if (n == 4)
 		return NULL;
 	struct xhci *x = &xs[n];
-	pci_enable(d, PCI_CMD_MEM | PCI_CMD_MASTER);
 	ULONG h1 = mmio_r(c, C_HCS1), h2 = mmio_r(c, C_HCS2), cc = mmio_r(c, C_HCC1);
 	x->cap = c;
 	x->op = c + (mmio_r(c, 0) & 0xFF);
