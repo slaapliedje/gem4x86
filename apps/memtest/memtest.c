@@ -41,9 +41,9 @@ static void check(int ok, const char *what, long got)
 static long ring(void)
 {
 #if defined(__arm__)
-	unsigned long psr;
-	__asm__ volatile("mrs %0, cpsr" : "=r"(psr));
-	return (psr & 0x1F) == 0x10 ? 3 : 0;
+	/* Super(1L), not the cpsr: under gem4pi's 64-bit layer the system's supervisor mode is EL0 too, and the cpsr
+	 * says user mode in both */
+	return Super(1L) == -1 ? 0 : 3;
 #else
 	unsigned long cs;
 	__asm__ volatile("mov %%cs, %0" : "=r"(cs));
