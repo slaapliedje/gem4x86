@@ -137,7 +137,7 @@ void irq_raise(int n) { irqs |= 1u << n; }
 void rpush(u32 v)
 {
 	SET16(cpu.esp, SP - 2);
-	M16(LIN(cpu.ss, SP)) = (u16)v;
+	W16(LIN(cpu.ss, SP), (u16)v);
 }
 
 static void take_irq(void)
@@ -151,8 +151,8 @@ static void take_irq(void)
 	rpush(cpu.cs);
 	rpush(cpu.eip);
 	cpu.eflags &= ~FL_I;
-	cpu.eip = M16((u32)(8 + n) * 4);
-	cpu.cs = M16((u32)(8 + n) * 4 + 2);
+	cpu.eip = R16((u32)(8 + n) * 4);
+	cpu.cs = R16((u32)(8 + n) * 4 + 2);
 }
 
 /* An instruction the kernel left to us, at cs:ip. */
@@ -191,7 +191,7 @@ static void instruction(void)
 					c++;
 					t0 = hz200();
 					fprintf(stderr, "[%02x ax%04x bx%04x cx%04x dx%04x ds%04x es%04x from %04x:%04x]\n", n, AX, BX, CX, DX,
-					        cpu.ds, cpu.es, M16(LIN(cpu.ss, SP + 2)), M16(LIN(cpu.ss, SP)));
+					        cpu.ds, cpu.es, R16(LIN(cpu.ss, SP + 2)), R16(LIN(cpu.ss, SP)));
 				}
 			}
 #endif
@@ -299,7 +299,7 @@ void step(void)
 	speed_now();
 	snd_before();
 	pit_before();
-#ifdef __arm__
+#ifdef CPU86_SOFT
 	long why = cpu86_run(&cpu);
 #else
 	long why = __x86_trap14((long)X_VM86, (long)&cpu);

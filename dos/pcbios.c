@@ -19,7 +19,7 @@ static u16 mirror[80 * 25];             /* what tty() has put on the screen: oth
 
 /* ---- the text screen --------------------------------------------------------- */
 
-static u32 page_at(u32 p) { return VIDEO + (p & 7) * M16(0x44C); }
+static u32 page_at(u32 p) { return VIDEO + (p & 7) * R16(0x44C); }
 static u32 rows(void) { return M8(0x484) + 1u; }
 
 void go_full(void)
@@ -32,14 +32,14 @@ void go_full(void)
 
 static void put16(u32 a, u16 v)
 {
-	M16(a) = v;
+	W16(a, v);
 	if (console && a >= VIDEO && a < VIDEO + sizeof mirror)
 		mirror[(a - VIDEO) / 2] = v;
 }
 
 static void scroll(u32 page, int n, u8 attr, int x0, int y0, int x1, int y1)   /* n > 0: up */
 {
-	u32 b = page_at(page), w = M16(0x44A);
+	u32 b = page_at(page), w = R16(0x44A);
 	if (x1 >= (int)w) x1 = (int)w - 1;
 	if (y1 >= (int)rows()) y1 = (int)rows() - 1;
 	int h = y1 - y0 + 1, m = n < 0 ? -n : n;
@@ -51,15 +51,15 @@ static void scroll(u32 page, int n, u8 attr, int x0, int y0, int x1, int y1)   /
 		int y = n >= 0 ? y0 + i : y1 - i, from = n >= 0 ? y + m : y - m;
 		for (int x = x0; x <= x1; x++)
 			put16(b + 2 * ((u32)y * w + (u32)x),
-			      i < h - m ? M16(b + 2 * ((u32)from * w + (u32)x)) : (u16)(attr << 8 | ' '));
+			      i < h - m ? R16(b + 2 * ((u32)from * w + (u32)x)) : (u16)(attr << 8 | ' '));
 	}
 }
 
 static void tty_page(u8 c, u32 page)
 {
-	u32 pos = 0x450 + 2 * (page & 7), x = M8(pos), y = M8(pos + 1), w = M16(0x44A);
+	u32 pos = 0x450 + 2 * (page & 7), x = M8(pos), y = M8(pos + 1), w = R16(0x44A);
 	if (!w || w > 132)                      /* a program that writes through null pointers changes these */
-		M16(0x44A) = (u16)(w = 80);
+		W16(0x44A, (u16)(w = 80));
 	if (x >= w) x = 0;
 	if (y >= rows()) y = rows() - 1;
 	switch (c) {
@@ -69,7 +69,7 @@ static void tty_page(u8 c, u32 page)
 	case 13: x = 0; break;
 	default: {
 		u32 a = page_at(page) + 2 * (y * w + x);
-		put16(a, (u16)((M16(a) & 0xFF00) | c));
+		put16(a, (u16)((R16(a) & 0xFF00) | c));
 		if (++x >= w) {
 			x = 0;
 			y++;
@@ -108,29 +108,29 @@ static void set_mode(int m)
 	}
 	go_full();
 	M8(0x449) = (u8)m;
-	M16(0x44A) = 80;                        /* 40 columns are not done: the program sees 80 */
-	M16(0x44C) = 0x1000;
-	M16(0x44E) = 0;
+	W16(0x44A, 80);                        /* 40 columns are not done: the program sees 80 */
+	W16(0x44C, 0x1000);
+	W16(0x44E, 0);
 	memset(mem + 0x450, 0, 16);
-	M16(0x460) = 0x0D0E;
+	W16(0x460, 0x0D0E);
 	M8(0x462) = 0;
-	M16(0x463) = 0x3D4;
+	W16(0x463, 0x3D4);
 	M8(0x484) = 24;
-	M16(0x485) = 16;
+	W16(0x485, 16);
 	if (!keep)
 		for (u32 a = VIDEO; a < VIDEO + 0x8000; a += 2)
-			M16(a) = 0x0720;
+			W16(a, 0x0720);
 }
 
 static void load_font(int h)
 {
 	M8(0x484) = (u8)(400 / h - 1);
-	M16(0x485) = (u16)h;
-	M16(0x460) = h == 8 ? 0x0607 : 0x0D0E;
+	W16(0x485, (u16)h);
+	W16(0x460, h == 8 ? 0x0607 : 0x0D0E);
 	if (h != 16)
-		M16(0x44C) = (u16)(((80 * 2 * rows()) + 0xFF) & 0xFF00);
+		W16(0x44C, (u16)(((80 * 2 * rows()) + 0xFF) & 0xFF00));
 	else
-		M16(0x44C) = 0x1000;
+		W16(0x44C, 0x1000);
 }
 
 /* Go on in the card's own BIOS: it returns to the caller itself. */
@@ -147,7 +147,7 @@ static int video(void)
 {
 	if (hw)
 		return to_card();
-	u32 page = BH & 7, pos = 0x450 + 2 * page, w = M16(0x44A);
+	u32 page = BH & 7, pos = 0x450 + 2 * page, w = R16(0x44A);
 	u32 at = page_at(page) + 2 * (M8(pos + 1) * w + M8(pos));
 	u32 fn = AH;
 	if (fn != 0x0E && fn != 0x0F && fn != 0x03 && fn != 0x08 && fn != 0x12 && fn != 0x1A && fn != 0x11 && fn != 0x00 &&
@@ -161,26 +161,26 @@ static int video(void)
 		return DONE;
 	switch (fn) {
 	case 0x00: set_mode((int)AL); break;
-	case 0x01: M16(0x460) = (u16)CX; break;
-	case 0x02: M16(pos) = (u16)DX; break;
-	case 0x03: SET16(cpu.ecx, M16(0x460)); SET16(cpu.edx, M16(pos)); break;
+	case 0x01: W16(0x460, (u16)CX); break;
+	case 0x02: W16(pos, (u16)DX); break;
+	case 0x03: SET16(cpu.ecx, R16(0x460)); SET16(cpu.edx, R16(pos)); break;
 	case 0x05:
 		M8(0x462) = (u8)(AL & 7);
-		M16(0x44E) = (u16)((AL & 7) * M16(0x44C));
+		W16(0x44E, (u16)((AL & 7) * R16(0x44C)));
 		break;
 	case 0x06: scroll(M8(0x462), (int)AL, (u8)BH, (int)CL, (int)CH, (int)DL, (int)DH); break;
 	case 0x07: scroll(M8(0x462), AL ? -(int)AL : 0, (u8)BH, (int)CL, (int)CH, (int)DL, (int)DH); break;
-	case 0x08: SETAX(M16(at)); break;
+	case 0x08: SETAX(R16(at)); break;
 	case 0x09:
 	case 0x0A:
 		for (u32 i = 0; i < CX && at < VIDEO + 0x7FFF; i++, at += 2)
-			put16(at, (u16)(fn == 9 ? BL << 8 | AL : (M16(at) & 0xFF00) | AL));
+			put16(at, (u16)(fn == 9 ? BL << 8 | AL : (R16(at) & 0xFF00) | AL));
 		break;
 	case 0x0E:
 		if (page == M8(0x462)) tty((u8)AL);
 		else tty_page((u8)AL, page);
 		break;
-	case 0x0F: SETAX(M16(0x44A) << 8 | M8(0x449)); SETH(cpu.ebx, M8(0x462)); break;
+	case 0x0F: SETAX(R16(0x44A) << 8 | M8(0x449)); SETH(cpu.ebx, M8(0x462)); break;
 	case 0x11:
 		switch (AL) {
 		case 0x01: case 0x11: go_full(); load_font(14); break;
@@ -190,13 +190,13 @@ static int video(void)
 			static const u16 where[8] = { 0, 0, 2048, 0, 1024, 2048, 5632, 5632 };
 			if (BH < 2) {                   /* the vectors 1F and 43 */
 				u32 v = BH ? 0x43 * 4 : 0x1F * 4;
-				SET16(cpu.ebp, M16(v));
-				cpu.es = M16(v + 2);
+				SET16(cpu.ebp, R16(v));
+				cpu.es = R16(v + 2);
 			} else {
 				cpu.es = 0xC000;
 				SET16(cpu.ebp, 0x100 + where[BH & 7]);
 			}
-			SET16(cpu.ecx, M16(0x485));
+			SET16(cpu.ecx, R16(0x485));
 			SETL(cpu.edx, M8(0x484));
 			break;
 		}
@@ -210,8 +210,8 @@ static int video(void)
 			SETAL(0x12);
 		break;
 	case 0x13: {
-		u32 save = M16(pos), attr = BL, a = LIN(cpu.es, BP);
-		M16(pos) = (u16)DX;
+		u32 save = R16(pos), attr = BL, a = LIN(cpu.es, BP);
+		W16(pos, (u16)DX);
 		for (u32 i = 0; i < CX; i++) {
 			u8 c = M8(a++);
 			if (AL & 2)
@@ -221,7 +221,7 @@ static int video(void)
 			tty_page(c, page);
 		}
 		if (!(AL & 1))
-			M16(pos) = (u16)save;
+			W16(pos, (u16)save);
 		break;
 	}
 	case 0x1A:
@@ -297,28 +297,28 @@ static const char shifted[] = "\0\033!@#$%^&*()_+\b\0QWERTYUIOP{}\r\0ASDFGHJKL:\
 
 int key_get(int take)
 {
-	u32 h = M16(0x41A);
-	if (h == M16(0x41C))
+	u32 h = R16(0x41A);
+	if (h == R16(0x41C))
 		return -1;
-	int k = M16(0x400 + h);
+	int k = R16(0x400 + h);
 	if (take) {
 		h += 2;
-		M16(0x41A) = (u16)(h >= M16(0x482) ? M16(0x480) : h);
+		W16(0x41A, (u16)(h >= R16(0x482) ? R16(0x480) : h));
 	}
 	return k;
 }
 
 static void key_put(u32 k)
 {
-	u32 t = M16(0x41C), n = t + 2;
-	if (n >= M16(0x482))
-		n = M16(0x480);
-	if (n == M16(0x41A)) {
+	u32 t = R16(0x41C), n = t + 2;
+	if (n >= R16(0x482))
+		n = R16(0x480);
+	if (n == R16(0x41A)) {
 		(void)Bconout(2, 7);
 		return;
 	}
-	M16(0x400 + t) = (u16)k;
-	M16(0x41C) = (u16)n;
+	W16(0x400 + t, (u16)k);
+	W16(0x41C, (u16)n);
 }
 
 /* a key's code from the grey keys' tables: plain, ctrl, alt */
@@ -541,8 +541,8 @@ void mouse_tell(void)
 	}
 	ms.back = cpu;
 	SET16(cpu.esp, SP - 4);
-	M16(LIN(cpu.ss, SP)) = STUBS + 4 * 0xF1;
-	M16(LIN(cpu.ss, SP + 2)) = ROM;
+	W16(LIN(cpu.ss, SP), STUBS + 4 * 0xF1);
+	W16(LIN(cpu.ss, SP + 2), ROM);
 	SETAX(e.events & ms.mask);
 	SET16(cpu.ebx, e.b);
 	SET16(cpu.ecx, e.x);
@@ -743,8 +743,8 @@ static int clock(void)
 	u32 t = (u32)Tgettime(), d = (u32)Tgetdate();
 	switch (AH) {
 	case 0x00:
-		SET16(cpu.ecx, M16(0x46E));
-		SET16(cpu.edx, M16(0x46C));
+		SET16(cpu.ecx, R16(0x46E));
+		SET16(cpu.edx, R16(0x46C));
 		SETAL(M8(0x470));
 		M8(0x470) = 0;
 		{
@@ -755,7 +755,7 @@ static int clock(void)
 			}
 		}
 		break;
-	case 0x01: M16(0x46E) = (u16)CX; M16(0x46C) = (u16)DX; break;
+	case 0x01: W16(0x46E, (u16)CX); W16(0x46C, (u16)DX); break;
 	case 0x02:
 		SET16(cpu.ecx, bcd(t >> 11 & 31) << 8 | bcd(t >> 5 & 63));
 		SET16(cpu.edx, bcd((t & 31) * 2) << 8);
@@ -833,8 +833,8 @@ static u32 in8(u32 p)
 	case 0x3CC: return 0x67;
 	case 0x3D4: return crtc_i;
 	case 0x3D5: {
-		u32 pos = M16(0x450 + 2u * M8(0x462));
-		pos = (pos >> 8) * M16(0x44A) + (pos & 0xFF) + M16(0x44E) / 2u;
+		u32 pos = R16(0x450 + 2u * M8(0x462));
+		pos = (pos >> 8) * R16(0x44A) + (pos & 0xFF) + R16(0x44E) / 2u;
 		if (crtc_i == 0x0E) return pos >> 8;
 		if (crtc_i == 0x0F) return pos & 0xFF;
 		return crtc[crtc_i & 63];
@@ -929,11 +929,11 @@ static void out8(u32 p, u32 v)
 		u32 pos = 0x450 + 2u * M8(0x462);
 		if (crtc_i == 0x0E || crtc_i == 0x0F) {
 			u32 o = (u32)crtc[0x0E] << 8 | crtc[0x0F];
-			o -= M16(0x44E) / 2u;
+			o -= R16(0x44E) / 2u;
 			M8(pos + 1) = (u8)(o / 80);
 			M8(pos) = (u8)(o % 80);
 		} else if (crtc_i == 0x0C || crtc_i == 0x0D)
-			M16(0x44E) = (u16)(((u32)crtc[0x0C] << 8 | crtc[0x0D]) * 2);
+			W16(0x44E, (u16)(((u32)crtc[0x0C] << 8 | crtc[0x0D]) * 2));
 		else if (crtc_i == 0x0A)
 			M8(0x461) = (u8)v;
 		else if (crtc_i == 0x0B)
@@ -981,11 +981,11 @@ int bios_service(int n)
 {
 	switch (n) {
 	case 0x00:
-		trouble("divided by zero at %04x:%04x", M16(LIN(cpu.ss, SP + 2)), M16(LIN(cpu.ss, SP)));
+		trouble("divided by zero at %04x:%04x", R16(LIN(cpu.ss, SP + 2)), R16(LIN(cpu.ss, SP)));
 		quit(255);
 		break;
 	case 0x06: case 0x07: {
-		u32 s = M16(LIN(cpu.ss, SP + 2)), o = M16(LIN(cpu.ss, SP));
+		u32 s = R16(LIN(cpu.ss, SP + 2)), o = R16(LIN(cpu.ss, SP));
 		const u8 *b = PTR(s, o);
 		trouble("%s: %02x %02x %02x %02x at %04x:%04x", n == 6 ? "invalid instruction" : "no maths chip in this PC",
 		        b[0], b[1], b[2], b[3], s, o);
@@ -993,8 +993,8 @@ int bios_service(int n)
 		break;
 	}
 	case 0x08:                              /* the ROM goes on to INT 1Ch */
-		if (++M32(0x46C) >= 0x1800B0) {
-			M32(0x46C) = 0;
+		if (W32(0x46C, R32(0x46C) + 1) >= 0x1800B0) {
+			W32(0x46C, 0);
 			M8(0x470) = 1;
 		}
 		in_service &= ~1u;
@@ -1005,8 +1005,8 @@ int bios_service(int n)
 		return DONE;
 	case 0x09: key_service(); return DONE;
 	case 0x10: return video();
-	case 0x11: SETAX(M16(0x410)); return DONE;
-	case 0x12: SETAX(M16(0x413)); return DONE;
+	case 0x11: SETAX(R16(0x410)); return DONE;
+	case 0x12: SETAX(R16(0x413)); return DONE;
 	case 0x13: SETAX(0x0100); set_carry(1); return DONE;
 	case 0x14: SETAX(0); return DONE;
 	case 0x15:
@@ -1083,37 +1083,37 @@ void bios_init(void)
 		/* those nobody uses are alike, or empty, as on a PC: DOS/4GW looks for such */
 		if (n >= 0x60 && n != 0x67 && (n < 0x68 || n >= 0x78))
 			continue;
-		M16(4 * n) = (u16)(STUBS + 4 * (n > 0x33 && n != 0x67 ? 0x2C : n));
-		M16(4 * n + 2) = ROM;
+		W16(4 * n, (u16)(STUBS + 4 * (n > 0x33 && n != 0x67 ? 0x2C : n)));
+		W16(4 * n + 2, ROM);
 	}
 	memcpy(mem + 0xFFFF5, "01/01/92\0\374", 10);
 	M8(0xFFFF0) = 0xCD;                             /* reset: INT 19h */
 	M8(0xFFFF1) = 0x19;
 	{ struct joy j = { .size = sizeof j }; joystick = __x86_trap14((long)X_JOY, (long)&j, 0L, 0L) == 1 ? j.type : 0; }
-	M16(0x410) = joystick ? 0x1026 : 0x0026;                            /* mouse, maths chip, 80 columns in colour */
-	M16(0x413) = 640;
-	M16(0x41A) = M16(0x41C) = M16(0x480) = 0x1E;
-	M16(0x482) = 0x3E;
+	W16(0x410, joystick ? 0x1026 : 0x0026);                            /* mouse, maths chip, 80 columns in colour */
+	W16(0x413, 640);
+	W16(0x41A, W16(0x41C, W16(0x480, 0x1E)));
+	W16(0x482, 0x3E);
 	M8(0x496) = 0x10;                               /* a 101-key keyboard */
 	M8(0x449) = 3;
-	M16(0x44A) = 80;
-	M16(0x44C) = 0x1000;
-	M16(0x460) = 0x0D0E;
-	M16(0x463) = 0x3D4;
+	W16(0x44A, 80);
+	W16(0x44C, 0x1000);
+	W16(0x460, 0x0D0E);
+	W16(0x463, 0x3D4);
 	M8(0x465) = 0x29;
 	M8(0x484) = 24;
-	M16(0x485) = 16;
+	W16(0x485, 16);
 	M8(0x487) = 0x60;
 	M8(0x488) = 0xF9;
 	M8(0x489) = 0x51;
 	M8(0x48A) = 8;
 	for (u32 a = VIDEO; a < VIDEO + 0x8000; a += 2)
-		M16(a) = 0x0720;
+		W16(a, 0x0720);
 	for (u32 i = 0; i < 80 * 25; i++)
 		mirror[i] = 0x0720;
 	u32 t = (u32)Tgettime();
 	u32 s = (t >> 11 & 31) * 3600 + (t >> 5 & 63) * 60 + (t & 31) * 2;
-	M32(0x46C) = s * 18 + s * 2065 / 10000;
+	W32(0x46C, s * 18 + s * 2065 / 10000);
 	last = hz200();
 }
 
@@ -1124,10 +1124,10 @@ void bios_fonts(void)
 		screen_vector();
 		return;
 	}
-	M16(0xC0000) = 0xAA55;
+	W16(0xC0000, 0xAA55);
 	memcpy(mem + ROMFONT, fonts, sizeof fonts);
-	M16(0x1F * 4) = 0x100 + 1024;
-	M16(0x1F * 4 + 2) = 0xC000;
-	M16(0x43 * 4) = 0x100 + 5632;
-	M16(0x43 * 4 + 2) = 0xC000;
+	W16(0x1F * 4, 0x100 + 1024);
+	W16(0x1F * 4 + 2, 0xC000);
+	W16(0x43 * 4, 0x100 + 5632);
+	W16(0x43 * 4 + 2, 0xC000);
 }

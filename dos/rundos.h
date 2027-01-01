@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <tos/vm86.h>
 #include "vga.h"
+#include "le.h"
 
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -13,14 +14,15 @@ typedef unsigned int u32;
 extern struct vm86 cpu;
 extern u8 *mem;                         /* the program's first megabyte */
 
-typedef struct { u16 v; } __attribute__((packed, may_alias)) u16p;
-typedef struct { u32 v; } __attribute__((packed, may_alias)) u32p;
 
 #define LIN(s, o)  (((((u32)(s) & 0xFFFF) << 4) + ((u32)(o) & 0xFFFF)) & 0xFFFFF)
 #define PTR(s, o)  (mem + LIN(s, o))
 #define M8(a)      (mem[a])
-#define M16(a)     (((u16p *)(mem + (a)))->v)
-#define M32(a)     (((u32p *)(mem + (a)))->v)
+/* the program's words and longs, little-endian (le.h) */
+#define R16(a)     rd16(mem + (a))
+#define R32(a)     rd32(mem + (a))
+#define W16(a, v)  wr16(mem + (a), (v))
+#define W32(a, v)  wr32(mem + (a), (v))
 
 /* registers */
 #define AX (cpu.eax & 0xFFFF)
@@ -51,9 +53,10 @@ typedef struct { u32 v; } __attribute__((packed, may_alias)) u32p;
 
 /* A service runs at a hlt in the ROM. What it does to the flags has to go
  * into the copy its iret will load. */
-#define RET_FLAGS M16(LIN(cpu.ss, SP + 4))
-static inline void set_carry(int on) { RET_FLAGS = (u16)(on ? RET_FLAGS | FL_C : RET_FLAGS & ~FL_C); }
-static inline void set_zero(int on) { RET_FLAGS = (u16)(on ? RET_FLAGS | FL_Z : RET_FLAGS & ~FL_Z); }
+#define RET_FLAGS R16(LIN(cpu.ss, SP + 4))
+#define SET_RET_FLAGS(v) W16(LIN(cpu.ss, SP + 4), (v))
+static inline void set_carry(int on) { SET_RET_FLAGS((u16)(on ? RET_FLAGS | FL_C : RET_FLAGS & ~FL_C)); }
+static inline void set_zero(int on) { SET_RET_FLAGS((u16)(on ? RET_FLAGS | FL_Z : RET_FLAGS & ~FL_Z)); }
 
 #define ROM     0xF000
 #define STUBS   0xE000                  /* four bytes for each interrupt */

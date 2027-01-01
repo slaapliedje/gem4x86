@@ -96,7 +96,7 @@ void cd_sample(int *left, int *right)
 	}
 }
 
-static u8 *far_ptr(u32 at) { return mem + (((M16(at + 2) << 4) + M16(at)) & 0xFFFFF); }
+static u8 *far_ptr(u32 at) { return mem + (((R16(at + 2) << 4) + R16(at)) & 0xFFFFF); }
 static void put16(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
 static void put32(u8 *p, u32 v) { put16(p, v); put16(p + 2, v >> 16); }
 
@@ -169,15 +169,15 @@ static void request(u32 r)              /* at this address: a device driver's re
 	}
 	case 7: case 11: case 13: case 14: break;       /* flush, open, close */
 	case 0x82: break;                               /* read ahead, if you like */
-	case 0x83: state = STOPPED; from = block(M32(r + 0x14), (int)mode); rd = wr = 0; break;
+	case 0x83: state = STOPPED; from = block(R32(r + 0x14), (int)mode); rd = wr = 0; break;
 	case 0x84: {
-		u32 b = block(M32(r + 0x0E), (int)mode);
+		u32 b = block(R32(r + 0x0E), (int)mode);
 		if (!have && !look())
 			e = 0x8002;
-		else if (b >= toc.end || !M32(r + 0x12))
+		else if (b >= toc.end || !R32(r + 0x12))
 			e = 0x8008;
 		else
-			play(b, M32(r + 0x12));
+			play(b, R32(r + 0x12));
 		break;
 	}
 	case 0x85:                                      /* stop: once to pause, twice for good */
@@ -193,7 +193,7 @@ static void request(u32 r)              /* at this address: a device driver's re
 		break;
 	default: e = 0x8003;
 	}
-	M16(r + 3) = (u16)(e | 0x100 | (state == PLAYING ? 0x200 : 0));
+	W16(r + 3, (u16)(e | 0x100 | (state == PLAYING ? 0x200 : 0)));
 }
 
 int cd_service(void)
@@ -204,7 +204,7 @@ int cd_service(void)
 		return 0;
 	switch (AL) {
 	case 0x00: SET16(cpu.ebx, 1); SET16(cpu.ecx, (u32)d); break;
-	case 0x01: M8(at) = 0; M16(at + 1) = 0; M16(at + 3) = ROM; break;       /* one unit; no driver to be called */
+	case 0x01: M8(at) = 0; W16(at + 1, 0); W16(at + 3, ROM); break;       /* one unit; no driver to be called */
 	case 0x02: case 0x03: case 0x04: M8(at) = 0; break;                     /* names of files on the disc: none */
 	case 0x0B: SETAX(CX == (u32)d ? 0x5AD8 : 0); SET16(cpu.ebx, 0xADAD); break;
 	case 0x0C: SET16(cpu.ebx, 0x020A); break;                               /* 2.10 */

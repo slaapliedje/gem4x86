@@ -3,6 +3,13 @@
 #define CPU86_H
 #include <tos/vm86.h>
 
+/* No x86 under the runner (gem4pi's ARM, dos4v4's 68080): this is its processor, and nothing of a PC is there (no card
+ * to open to the program, no descriptor tables to look at). On the PC the kernel's virtual 8086 mode is, and this only
+ * for flat real mode. */
+#if !defined(__i386__) && !defined(__x86_64__)
+#define CPU86_SOFT 1
+#endif
+
 /* What X_VM86 does on the PC (arch/pc/v86.c): runs the program from u's registers until something is to be done for it,
  * and returns why (VM_INSN, VM_TICK, VM_IRQ, VM_TRAP, VM_PAGE), in real or protected mode (u->pm). */
 long cpu86_run(struct vm86 *u);

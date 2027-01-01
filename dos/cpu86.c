@@ -115,7 +115,7 @@ static void pages(void)
 			if (p && at < 256)
 				pg[at] = (u8 *)(uintptr_t)(p + (i & 3) * 4096u);
 		}
-#ifndef __arm__
+#ifndef CPU86_SOFT
 	if (U && U->vga)                        /* a PC's card, open to the program: to us, too, where it is */
 		for (u32 i = 0xA0; i < 0xC0; i++)
 			pg[i] = (u8 *)(uintptr_t)(i * 4096u);
@@ -881,7 +881,7 @@ static u32 now_us(void)                 /* the time as the program has seen it g
  * the AdLib's are the kernel's; here nobody would know of them. */
 static inline void pc_ports(void)
 {
-#ifndef __arm__
+#ifndef CPU86_SOFT
 	if (flat && !pm) {
 		ip = ip0;
 		leave(VM_IRQ);

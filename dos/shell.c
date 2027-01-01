@@ -444,7 +444,7 @@ static int line(char *l, int call)      /* 2: a program runs now */
 	if (is(cmd, "mount")) { mount(p, 0); return 0; }
 	if (is(cmd, "imgmount")) { mount(p, 1); return 0; }
 	if (is(cmd, "rem ver break verify vol date time for")) return 0;
-	if (is(cmd, "ipxnet")) { M16(4 * 0x7A) = STUBS + 4 * 0x7A; M16(4 * 0x7A + 2) = ROM; ipx_command(p); if (!ipx_there()) M32(4 * 0x7A) = 0; return 0; }
+	if (is(cmd, "ipxnet")) { W16(4 * 0x7A, STUBS + 4 * 0x7A); W16(4 * 0x7A + 2, ROM); ipx_command(p); if (!ipx_there()) W32(4 * 0x7A, 0); return 0; }
 	if (is(cmd, "cycles") || (is(cmd, "config") && (q = strstr(p, "cycles")) != NULL && (p = q + 6))) { speed_set(p); return 0; }
 	if (is(cmd, "config keyb mode mixer core intro mem smartdrv doskey autotype boot start mscdex mouse")) {
 		static const char *const ext[] = { ".COM", ".EXE", ".BAT" };

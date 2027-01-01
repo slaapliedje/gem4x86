@@ -11,9 +11,7 @@
 #include <string.h>
 #include <osbind.h>
 #include "rundos.h"
-#ifdef __arm__
 #include "cpu86.h"
-#endif
 
 #define PMSTUB  0xD000u                 /* ROM offsets: PMSTUB + 2n is the default handler of INT n */
 #define PMBACK  0xD200u                 /* a nested run in protected mode returns here */
@@ -43,7 +41,7 @@ static void load(u32 i)                 /* tell the kernel */
 	const struct seg *s = &ldt[i];
 	u32 lim = s->limit, r = s->rights;
 	if (!s->used) {
-#ifdef __arm__
+#ifdef CPU86_SOFT
 		cpu86_ldt(i, 0, 0);
 #else
 		(void)__x86_trap14((long)X_VMLDT, (long)i, 0L, 0L);
@@ -54,7 +52,7 @@ static void load(u32 i)                 /* tell the kernel */
 	else r &= ~0x8000u;
 	u32 lo = (lim & 0xFFFF) | s->base << 16, hi = (s->base >> 16 & 0xFF) | (r & 0xFF) << 8 | (lim & 0xF0000) | (r & 0xD000) << 8 |
 	         (s->base & 0xFF000000u);
-#ifdef __arm__
+#ifdef CPU86_SOFT
 	cpu86_ldt(i, lo, hi);                   /* the processor in C keeps the table */
 #else
 	(void)__x86_trap14((long)X_VMLDT, (long)i, (long)lo, (long)hi);
@@ -116,7 +114,7 @@ static u16 idt_was[256][4];
 #endif
 static u32 see_idt(u32 at)              /* the address a segment is to have: this table's, if it is the processor's */
 {
-#ifndef __arm__
+#ifndef CPU86_SOFT
 	struct __attribute__((packed)) { u16 limit; u32 base; } g;
 	__asm__ volatile("sidt %0" : "=m"(g));
 	if (at != g.base || !table)
@@ -150,7 +148,7 @@ static void load_idt(u32 at)            /* LIDT */
 
 static int own_table(void)              /* it reads the processor's GDT, to find it? */
 {
-#ifndef __arm__
+#ifndef CPU86_SOFT
 	struct __attribute__((packed)) { u16 limit; u32 base; } g;
 	__asm__ volatile("sgdt %0" : "=m"(g));
 	if (table || cpu.addr < g.base || cpu.addr > g.base + g.limit)
@@ -189,8 +187,10 @@ u8 *linear(u32 a)                       /* where a program's address is for us *
 		return mem + (a & 0xFFFFF);
 	return (u8 *)a;
 }
-#define P16(p) (((u16p *)(p))->v)
-#define P32(p) (((u32p *)(p))->v)
+#define PR16(p) rd16(p)
+#define PR32(p) rd32(p)
+#define PW16(p, v) wr16((p), (v))
+#define PW32(p, v) wr32((p), (v))
 
 static u32 sp(void) { return big(cpu.ss) ? cpu.esp : SP; }
 static void setsp(u32 v) { if (big(cpu.ss)) cpu.esp = v; else SET16(cpu.esp, v); }
@@ -199,8 +199,8 @@ static u8 *stack(u32 o) { u32 s = sp() + o; return linear(base(cpu.ss) + (big(cp
 static void ppush(u32 x, int w)
 {
 	setsp(sp() - (w ? 4 : 2));
-	if (w) P32(stack(0)) = x;
-	else P16(stack(0)) = (u16)x;
+	if (w) PW32(stack(0), x);
+	else PW16(stack(0), (u16)x);
 }
 
 int dpmi_active(void) { return client; }
@@ -213,6 +213,22 @@ struct rmcs {                           /* the client's structure for real-mode 
 	u32 edi, esi, ebp, res, ebx, edx, ecx, eax;
 	u16 flags, es, ds, fs, gs, ip, cs, sp, ss;
 } __attribute__((packed));
+
+/* It is the client's, in its memory: little-endian. A copy in the host's order and back (nothing on a little-endian
+ * host). */
+static void rmcs_swap(struct rmcs *r)
+{
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define S32(f) r->f = __builtin_bswap32(r->f)
+#define S16(f) r->f = __builtin_bswap16(r->f)
+	S32(edi); S32(esi); S32(ebp); S32(res); S32(ebx); S32(edx); S32(ecx); S32(eax);
+	S16(flags); S16(es); S16(ds); S16(fs); S16(gs); S16(ip); S16(cs); S16(sp); S16(ss);
+#undef S32
+#undef S16
+#else
+	(void)r;
+#endif
+}
 
 static void run_nested(void)            /* until a hlt that ends one sets back */
 {
@@ -227,7 +243,7 @@ static void run_nested(void)            /* until a hlt that ends one sets back *
 static u32 rm_depth;
 
 /* Real mode from protected: kind 0 INT n, 1 far call, 2 far call with flags. */
-static void real(struct rmcs *r, int kind, u32 n, const u16 *args, u32 nargs)
+static void real(struct rmcs *r, int kind, u32 n, const u8 *args, u32 nargs)
 {
 	struct vm86 keep = cpu;
 	cpu.pm = 0;
@@ -244,14 +260,14 @@ static void real(struct rmcs *r, int kind, u32 n, const u16 *args, u32 nargs)
 	rm_depth++;
 	cpu.eflags = (r->flags & 0xDD5u) | (kind == 1 ? (keep.eflags | r->flags) & FL_I : 0);
 	for (u32 i = nargs; i--; )
-		rpush(args[i]);
+		rpush(rd16(args + 2 * i));
 	if (kind != 1)
 		rpush(r->flags & 0xDD5u);
 	rpush(ROM);
 	rpush(STUBS + 4 * 0xF4);
 	if (kind == 0) {
-		cpu.eip = M16(4 * n);
-		cpu.cs = M16(4 * n + 2);
+		cpu.eip = R16(4 * n);
+		cpu.cs = R16(4 * n + 2);
 	} else {
 		cpu.eip = r->ip;
 		cpu.cs = r->cs;
@@ -346,7 +362,7 @@ void dpmi_call(u32 cs, u32 ip, u32 ax, u32 es, u32 si)
 /* The far call INT 2Fh, 1687h gives out: the caller goes on in protected mode. */
 void dpmi_enter(void)
 {
-	u32 ret = M16(LIN(cpu.ss, SP)), cs = M16(LIN(cpu.ss, SP + 2)), p;
+	u32 ret = R16(LIN(cpu.ss, SP)), cs = R16(LIN(cpu.ss, SP + 2)), p;
 	if (client) {
 		cpu.eip = ret;
 		cpu.cs = cs;
@@ -399,7 +415,7 @@ void dpmi_enter(void)
 		load(cpu.ds >> 3);
 	}
 	cpu.es = make_sel(p * 16, 0xFF, 0xF2);
-	M16(p * 16 + 0x2C) = (u16)(M16(p * 16 + 0x2C) ? make_sel(M16(p * 16 + 0x2C) * 16, 0xFFFF, 0xF2) : 0);
+	W16(p * 16 + 0x2C, (u16)(R16(p * 16 + 0x2C) ? make_sel(R16(p * 16 + 0x2C) * 16, 0xFFFF, 0xF2) : 0));
 	cpu.fs = cpu.gs = 0;
 	cpu.esp = s & 0xFFFF;
 	cpu.eip = ret;
@@ -592,16 +608,16 @@ static int int31(void)
 		if (!g && !(fn == 0x000C && (s & 4) && s >> 3 < VM_NLDT)) return d_err(0x8022);
 		if (fn == 0x000B) {
 			u32 lim = g->limit > 0xFFFFF ? g->limit >> 12 : g->limit, r = g->rights | (g->limit > 0xFFFFF ? 0x8000u : 0);
-			P16(p) = (u16)lim;
-			P16(p + 2) = (u16)g->base;
+			PW16(p, (u16)lim);
+			PW16(p + 2, (u16)g->base);
 			p[4] = (u8)(g->base >> 16);
 			p[5] = (u8)r;
 			p[6] = (u8)((lim >> 16 & 15) | (r >> 8 & 0xD0));
 			p[7] = (u8)(g->base >> 24);
 		} else {
 			g = &ldt[s >> 3];
-			u32 lim = P16(p) | (u32)(p[6] & 15) << 16;
-			g->base = see_idt(P16(p + 2) | (u32)p[4] << 16 | (u32)p[7] << 24);
+			u32 lim = PR16(p) | (u32)(p[6] & 15) << 16;
+			g->base = see_idt(PR16(p + 2) | (u32)p[4] << 16 | (u32)p[7] << 24);
 			g->limit = p[6] & 0x80 ? lim << 12 | 0xFFF : lim;
 			g->rights = (u16)(p[5] | 0x70 | (p[6] & 0xD0) << 8);
 			g->used = 1;
@@ -626,17 +642,18 @@ static int int31(void)
 	case 0x0102: { g = seg(DX); if (!g) return d_err(0x8022);
 		u32 most; if (!dos_resize(g->base >> 4, s, &most)) { SET16(cpu.ebx, most); return d_err(8); }
 		g->limit = s * 16 - 1; load(DX >> 3); break; }
-	case 0x0200: SET16(cpu.edx, M16(4 * BL)); SET16(cpu.ecx, M16(4 * BL + 2)); break;
-	case 0x0201: M16(4 * BL) = (u16)DX; M16(4 * BL + 2) = (u16)CX; break;
+	case 0x0200: SET16(cpu.edx, R16(4 * BL)); SET16(cpu.ecx, R16(4 * BL + 2)); break;
+	case 0x0201: W16(4 * BL, (u16)DX); W16(4 * BL + 2, (u16)CX); break;
 	case 0x0202: SET16(cpu.ecx, evec[BL & 31].sel); setreg(&cpu.edx, evec[BL & 31].off); break;
 	case 0x0203: evec[BL & 31].sel = (u16)CX; evec[BL & 31].off = reg(cpu.edx); break;
 	case 0x0204: SET16(cpu.ecx, ivec[BL].sel); setreg(&cpu.edx, ivec[BL].off); break;
 	case 0x0205: ivec[BL].sel = (u16)CX; ivec[BL].off = reg(cpu.edx); break;
 	case 0x0300: case 0x0301: case 0x0302: {
 		struct rmcs *r = (struct rmcs *)linear(base(cpu.es) + reg(cpu.edi)), t = *r;
-		const u16 *args = (const u16 *)(const void *)stack(0);
-		real(&t, (int)(fn & 3), BL, args, CX);
-		t.cs = r->cs; t.ip = r->ip; t.ss = r->ss; t.sp = r->sp;
+		rmcs_swap(&t);
+		real(&t, (int)(fn & 3), BL, stack(0), CX);
+		rmcs_swap(&t);
+		t.cs = r->cs; t.ip = r->ip; t.ss = r->ss; t.sp = r->sp;     /* (as they were, in its order) */
 		*r = t;
 		cpu.eflags &= ~FL_C;
 		break;
@@ -663,10 +680,10 @@ static int int31(void)
 		if (f > 64u << 20) f = 64u << 20;
 		if (!wide) f = gap16(0, NULL);
 		memset(p, 0xFF, 48);
-		P32(p) = f;
+		PW32(p, f);
 		for (i = 1; i < 10; i++)
-			if (i != 8) P32(p + 4 * i) = f >> 12;
-		P32(p + 32) = 0;
+			if (i != 8) PW32(p + 4 * i, f >> 12);
+		PW32(p + 32, 0);
 		break;
 	}
 	case 0x0501: i = block_new(BX << 16 | CX); if (!i) return d_err(0x8013);
@@ -740,9 +757,9 @@ static void reflect(u32 n)
 static void iret(void)                  /* of the client's kind; the arithmetic flags stay ours */
 {
 	int w = wide ? 4 : 2;
-	cpu.eip = wide ? P32(stack(0)) : P16(stack(0));
-	cpu.cs = P16(stack((u32)w));
-	u32 f = P16(stack((u32)w * 2));
+	cpu.eip = wide ? PR32(stack(0)) : PR16(stack(0));
+	cpu.cs = PR16(stack((u32)w));
+	u32 f = PR16(stack((u32)w * 2));
 	setsp(sp() + (u32)w * 3);
 	/* the IF on the stack says nothing: PUSHF saw the real one. It stays as it is */
 	cpu.eflags = (cpu.eflags & (0x8D5u | FL_I)) | (f & 0x400u);
@@ -809,7 +826,7 @@ void dpmi_exception(u32 n)
 	/* back by retf: the error code, then the frame */
 	u32 w = wide ? 4 : 2;
 	keep = cpu;
-#define FR(i) (wide ? P32(stack(w * (i))) : P16(stack(w * (i))))
+#define FR(i) (wide ? PR32(stack(w * (i))) : PR16(stack(w * (i))))
 	u32 ip = FR(1), cs = FR(2), fl = FR(3), s = FR(4), ss = FR(5);
 	keep.eip = ip;
 	keep.cs = cs & 0xFFFF;
@@ -874,13 +891,16 @@ int dpmi_real_hlt(void)                 /* in real mode, in the ROM: ours? */
 	}
 	if (o >= CALLBK && o < CALLBK + 2 * NCB) {
 		u32 i = (o - CALLBK) / 2;
-		struct rmcs *r = (struct rmcs *)linear(base(cb[i].rsel) + cb[i].roff);
+		struct rmcs *r = (struct rmcs *)linear(base(cb[i].rsel) + cb[i].roff), o = *r;
 		struct vm86 keep = cpu;
-		r->eax = cpu.eax; r->ebx = cpu.ebx; r->ecx = cpu.ecx; r->edx = cpu.edx;
-		r->esi = cpu.esi; r->edi = cpu.edi; r->ebp = cpu.ebp;
-		r->flags = (u16)cpu.eflags;
-		r->ds = (u16)cpu.ds; r->es = (u16)cpu.es; r->fs = (u16)cpu.fs; r->gs = (u16)cpu.gs;
-		r->cs = (u16)cpu.cs; r->ip = (u16)cpu.eip; r->ss = (u16)cpu.ss; r->sp = (u16)SP;
+		rmcs_swap(&o);
+		o.eax = cpu.eax; o.ebx = cpu.ebx; o.ecx = cpu.ecx; o.edx = cpu.edx;
+		o.esi = cpu.esi; o.edi = cpu.edi; o.ebp = cpu.ebp;
+		o.flags = (u16)cpu.eflags;
+		o.ds = (u16)cpu.ds; o.es = (u16)cpu.es; o.fs = (u16)cpu.fs; o.gs = (u16)cpu.gs;
+		o.cs = (u16)cpu.cs; o.ip = (u16)cpu.eip; o.ss = (u16)cpu.ss; o.sp = (u16)SP;
+		rmcs_swap(&o);
+		*r = o;
 		u32 ss = make_sel(cpu.ss * 16, 0xFFFF, 0xF2);
 		cpu.ds = ss;
 		cpu.esi = SP;
@@ -888,15 +908,16 @@ int dpmi_real_hlt(void)                 /* in real mode, in the ROM: ours? */
 		cpu.edi = cb[i].roff;
 		cpu.fs = cpu.gs = 0;
 		handler(cb[i].sel, cb[i].off);
-		r = (struct rmcs *)linear(base(cpu.es) + reg(cpu.edi));
+		o = *(struct rmcs *)linear(base(cpu.es) + reg(cpu.edi));
+		rmcs_swap(&o);
 		ldt[ss >> 3].used = 0;
 		load(ss >> 3);
-		keep.eax = r->eax; keep.ebx = r->ebx; keep.ecx = r->ecx; keep.edx = r->edx;
-		keep.esi = r->esi; keep.edi = r->edi; keep.ebp = r->ebp;
-		keep.eflags = (keep.eflags & ~0xFD5u) | (r->flags & 0xFD5u);
-		keep.ds = r->ds; keep.es = r->es; keep.fs = r->fs; keep.gs = r->gs;
-		keep.cs = r->cs; keep.eip = r->ip; keep.ss = r->ss;
-		SET16(keep.esp, r->sp);
+		keep.eax = o.eax; keep.ebx = o.ebx; keep.ecx = o.ecx; keep.edx = o.edx;
+		keep.esi = o.esi; keep.edi = o.edi; keep.ebp = o.ebp;
+		keep.eflags = (keep.eflags & ~0xFD5u) | (o.flags & 0xFD5u);
+		keep.ds = o.ds; keep.es = o.es; keep.fs = o.fs; keep.gs = o.gs;
+		keep.cs = o.cs; keep.eip = o.ip; keep.ss = o.ss;
+		SET16(keep.esp, o.sp);
 		keep.vga = cpu.vga;
 		cpu = keep;
 		return 1;
@@ -1001,9 +1022,9 @@ void dpmi_instruction(void)
 			a += m < 6 && !(m & 1) ? SI : m < 6 ? DI : 0;
 			len += 2;
 			if (mod == 1) { a += (u32)(int)(signed char)c[2]; len++; }
-			if (mod == 2 || (!mod && m == 6)) { a += P16(c + 2); len += 2; }
+			if (mod == 2 || (!mod && m == 6)) { a += PR16(c + 2); len += 2; }
 			a = base(sg >= 0 ? (u32)sg : m == 2 || m == 3 || (m == 6 && mod) ? cpu.ss : cpu.ds) + (a & 0xFFFF);
-			load_idt(P32(linear(a) + 2));
+			load_idt(PR32(linear(a) + 2));
 			break;
 		}
 		if (*c == 0x20) {                               /* mov r32, cr0..3: something harmless */

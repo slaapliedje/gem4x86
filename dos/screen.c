@@ -104,7 +104,7 @@ void screen_open(void)
 	if (can && __x86_trap14((long)X_VMVGA, 1L, 0L)) {
 		/* the real thing: the card's BIOS sets text mode, and shows what we have printed so far */
 		static u8 text[4000];
-		u32 pos = M16(0x450);
+		u32 pos = R16(0x450);
 		memcpy(text, mem + 0xB8000, sizeof text);
 		memcpy(mem + 0x449, low + 0x449, 0x466 - 0x449 + 1);
 		memcpy(mem + 0x484, low + 0x484, 7);
@@ -112,7 +112,7 @@ void screen_open(void)
 		memcpy(mem + 4 * 0x1F, low + 4 * 0x1F, 4);
 		memcpy(mem + 4 * 0x43, low + 4 * 0x43, 4);
 		(void)__x86_trap14((long)X_VMVGA, 3L, (long)(mem + 0xC0000));
-		bios10 = ((const u32p *)(low + 0x40))->v;
+		bios10 = rd32(low + 0x40);
 		hw = 1;
 		cpu.vga = 1;
 		call_bios(3, 0, 0, 0);
@@ -157,7 +157,7 @@ void screen_close(void)
 	console = 1;
 
 	/* and shows what the program has left on its screen, as on a PC */
-	u32 rows = M8(0x450 + 2u * M8(0x462) + 1), b = 0xB8000 + (M16(0x44E) & 0x3FFF), w = M16(0x44A) == 40 ? 80 : 160;
+	u32 rows = M8(0x450 + 2u * M8(0x462) + 1), b = 0xB8000 + (R16(0x44E) & 0x3FFF), w = R16(0x44A) == 40 ? 80 : 160;
 	if (!text)
 		return;
 	for (u32 y = 0; y <= rows && y < 25; y++) {
@@ -207,7 +207,7 @@ static void cell(int x, int y, u16 v, int h, int from, int to)  /* from..to: the
 /* 25 times a second: what has changed, and the cursor. */
 void screen_draw(void)
 {
-	int rows = M8(0x484) + 1, h = M8(0x485), page = M16(0x44E);
+	int rows = M8(0x484) + 1, h = M8(0x485), page = R16(0x44E);
 	u32 at = 0;
 	if (!open_ || hw)
 		return;
@@ -225,14 +225,14 @@ void screen_draw(void)
 		memset(shown, 0xFF, sizeof shown);
 	}
 	frames++;
-	u32 pos = M16(0x450 + 2u * M8(0x462)), shape = M16(0x460);
+	u32 pos = R16(0x450 + 2u * M8(0x462)), shape = R16(0x460);
 	if (!(shape >> 8 & 0x20) && (frames >> 3 & 1) && (pos >> 8) < (u32)rows && (pos & 0xFF) < 80)
 		at = 1 + (pos >> 8) * 80 + (pos & 0xFF);
-	const u16 *b = (const u16 *)(mem + 0xB8000 + (page & 0x7FFF));
+	const u8 *b = mem + 0xB8000 + (page & 0x7FFF);        /* cells: character, attribute (le.h's words) */
 	if (cursor && cursor != at)
-		shown[cursor - 1] = (u16)~b[cursor - 1];
+		shown[cursor - 1] = (u16)~rd16(b + 2 * (cursor - 1));
 	for (int i = 0; i < rows * 80; i++)
-		if (b[i] != shown[i] || ((u32)i + 1 == at && cursor != at)) {
+		if (rd16(b + 2 * (i)) != shown[i] || ((u32)i + 1 == at && cursor != at)) {
 			int from = 99, to = -1;
 			if ((u32)i + 1 == at) {
 				from = (int)(shape >> 8 & 31);
@@ -242,8 +242,8 @@ void screen_draw(void)
 					to = to * h / 8 + 1;
 				}
 			}
-			cell(i % 80, i / 80, b[i], h, from, to);
-			shown[i] = b[i];
+			cell(i % 80, i / 80, rd16(b + 2 * (i)), h, from, to);
+			shown[i] = rd16(b + 2 * (i));
 		}
 	cursor = at;
 
@@ -252,9 +252,9 @@ void screen_draw(void)
 	if (m >= rows * 80)
 		m = -1;
 	if (mcell >= 0 && mcell != m)
-		cell(mcell % 80, mcell / 80, b[mcell], h, 99, -1);
+		cell(mcell % 80, mcell / 80, rd16(b + 2 * (mcell)), h, 99, -1);
 	if (m >= 0)                                     /* swapped colours */
-		cell(m % 80, m / 80, (u16)((b[m] & 0xFF) | (b[m] >> 4 & 0x0F00) | (b[m] << 4 & 0xF000)), h, 99, -1);
+		cell(m % 80, m / 80, (u16)((rd16(b + 2 * (m)) & 0xFF) | (rd16(b + 2 * (m)) >> 4 & 0x0F00) | (rd16(b + 2 * (m)) << 4 & 0xF000)), h, 99, -1);
 	mcell = m;
 }
 
@@ -271,8 +271,8 @@ static int drawn, dx, dy, dmode;
 
 static void planar(int back)            /* 16 colours: put it back, or save and draw */
 {
-	volatile u8 *v = (volatile u8 *)0xA0000 + M16(0x44E);
-	int w = M16(0x44A), h = (M8(0x484) + 1) * M16(0x485);
+	volatile u8 *v = (volatile u8 *)0xA0000 + R16(0x44E);
+	int w = R16(0x44A), h = (M8(0x484) + 1) * R16(0x485);
 	u32 gi = pin(0x3CE), si = pin(0x3C4), g[9], mask = idx(0x3C4, 2);
 	for (u32 i = 0; i < 9; i++)
 		g[i] = idx(0x3CE, i);
@@ -331,7 +331,7 @@ static void chunky(int back)            /* mode 13h */
 static void one(int back)
 {
 	if (dmode <= 3 || dmode == 7) {
-		volatile u16 *a = (volatile u16 *)0xB8000 + M16(0x44E) / 2 + dy / 8 * M16(0x44A) + dx / 8;
+		volatile u16 *a = (volatile u16 *)0xB8000 + R16(0x44E) / 2 + dy / 8 * R16(0x44A) + dx / 8;
 		*a = (u16)(*a ^ 0x7700);
 	} else if (dmode == 0x13)
 		chunky(back);

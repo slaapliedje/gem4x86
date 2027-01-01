@@ -49,13 +49,13 @@ static struct vm86 back;
 int ipx_there(void) { return fd >= 0; }
 
 static void put16(u8 *p, u32 v) { p[0] = (u8)(v >> 8); p[1] = (u8)v; }
-static u32 far(u32 a) { return LIN(M16(a + 2), M16(a)); }
+static u32 far(u32 a) { return LIN(R16(a + 2), R16(a)); }
 
 static void finished(u32 a, u8 code, int timer)
 {
 	M8(a + 9) = code;
 	M8(a + 8) = 0;
-	if (M32(a + 4) && nesr < NECB) {
+	if (R32(a + 4) && nesr < NECB) {
 		esrl[nesr] = timer ? 0 : 0xFF;
 		esr[nesr++] = a;
 	}
@@ -67,14 +67,14 @@ static int is_open(u16 s) { for (int i = 0; i < nsock; i++) if (sock[i] == s) re
 
 static int deliver(const u8 *p, u32 n)  /* a packet for a program here: 0 nobody listens just now */
 {
-	u16 s = ((const u16p *)(p + 16))->v;
+	u16 s = rd16(p + 16);
 	for (int i = 0; i < necb; i++) {
 		if (ecb[i].what != 1 || ecb[i].sock != s)
 			continue;
-		u32 a = ecb[i].a, at = 0, k = M16(a + 0x22);
+		u32 a = ecb[i].a, at = 0, k = R16(a + 0x22);
 		drop(i);
 		for (u32 f = 0; f < k && f < 16 && at < n; f++) {
-			u32 to = far(a + 0x24 + 6 * f), len = M16(a + 0x28 + 6 * f);
+			u32 to = far(a + 0x24 + 6 * f), len = R16(a + 0x28 + 6 * f);
 			if (len > n - at) len = n - at;
 			if (len > 0x100000 - to) len = 0x100000 - to;
 			memcpy(mem + to, p + at, len);
@@ -90,7 +90,7 @@ static int deliver(const u8 *p, u32 n)  /* a packet for a program here: 0 nobody
 static void arrived(const u8 *p, u32 n)
 {
 	u32 len = (u32)p[2] << 8 | p[3];
-	if (n < HEAD || len < HEAD || len > n || len > LARGEST || !is_open(((const u16p *)(p + 16))->v))
+	if (n < HEAD || len < HEAD || len > n || len > LARGEST || !is_open(rd16(p + 16)))
 		return;
 	if (!deliver(p, len) && nlate < 8) {
 		late[nlate].n = (u16)len;
@@ -226,9 +226,9 @@ void ipx_tick(void)
 static void send_ecb(u32 a)
 {
 	static u8 p[LARGEST];
-	u32 n = 0, k = M16(a + 0x22);
+	u32 n = 0, k = R16(a + 0x22);
 	for (u32 f = 0; f < k && f < 16; f++) {
-		u32 from = far(a + 0x24 + 6 * f), len = M16(a + 0x28 + 6 * f);
+		u32 from = far(a + 0x24 + 6 * f), len = R16(a + 0x28 + 6 * f);
 		if (len > LARGEST - n || len > 0x100000 - from) { finished(a, 0xFD, 0); return; }
 		memcpy(p + n, mem + from, len);
 		n += len;
@@ -240,8 +240,8 @@ static void send_ecb(u32 a)
 	memcpy(p + 18, net, 4);
 	memcpy(p + 22, node, 6);
 	memcpy(p + 28, mem + a + 0x0A, 2);
-	if (M16(a + 0x22)) {                    /* the program finds the finished header in its own copy, too */
-		u32 h = far(a + 0x24), len = M16(a + 0x28);
+	if (R16(a + 0x22)) {                    /* the program finds the finished header in its own copy, too */
+		u32 h = far(a + 0x24), len = R16(a + 0x28);
 		if (len >= HEAD && h <= 0x100000 - HEAD) memcpy(mem + h, p, HEAD);
 	}
 	int own = !memcmp(p + 10, node, 6);
@@ -265,7 +265,7 @@ static void wait_for(u32 a, u8 what, u32 ticks)
 {
 	(void)cancel(a);
 	if (necb == NECB) { M8(a + 9) = 0xFF; M8(a + 8) = 0; return; }
-	ecb[necb].a = a; ecb[necb].what = what; ecb[necb].sock = M16(a + 0x0A);
+	ecb[necb].a = a; ecb[necb].what = what; ecb[necb].sock = R16(a + 0x0A);
 	ecb[necb++].when = hz200() + ticks * 11;        /* of 18.2 a second */
 	M8(a + 8) = what == 1 ? 0xFE : 0xFD;
 }
@@ -297,7 +297,7 @@ void ipx_service(void)
 		break;
 	case 3: send_ecb(a); SETAL(0); break;
 	case 4:
-		if (!is_open(M16(a + 0x0A))) { M8(a + 9) = 0xFF; M8(a + 8) = 0; SETAL(0xFF); break; }
+		if (!is_open(R16(a + 0x0A))) { M8(a + 9) = 0xFF; M8(a + 8) = 0; SETAL(0xFF); break; }
 		wait_for(a, 1, 0);
 		SETAL(0);
 		for (int i = 0; i < nlate; i++)
@@ -305,7 +305,7 @@ void ipx_service(void)
 		break;
 	case 5: case 7: wait_for(a, 2, AX); SETAL(0); break;
 	case 6: SETAL((u32)cancel(a)); break;
-	case 8: SETAX(M32(0x46C)); break;
+	case 8: SETAX(R32(0x46C)); break;
 	case 9: memcpy(PTR(cpu.es, SI), net, 4); memcpy(PTR(cpu.es, SI + 4), node, 6); break;
 	case 0x0A: nap(); ipx_tick(); break;    /* "I have nothing to do" */
 	case 0x0B: break;
@@ -319,7 +319,7 @@ int ipx_waits(void) { return nesr && !calling; }
 
 void ipx_tell(void)                     /* the program's routine for a finished ECB, as pcbios.c's mouse_tell */
 {
-	u32 a = esr[0], l = esrl[0], f = M32(a + 4);
+	u32 a = esr[0], l = esrl[0], f = R32(a + 4);
 	nesr--;
 	memmove(esr, esr + 1, (size_t)nesr * sizeof *esr);
 	memmove(esrl, esrl + 1, (size_t)nesr);
@@ -331,8 +331,8 @@ void ipx_tell(void)                     /* the program's routine for a finished 
 	}
 	back = cpu;
 	SET16(cpu.esp, SP - 4);
-	M16(LIN(cpu.ss, SP)) = STUBS + 4 * 0xF7;
-	M16(LIN(cpu.ss, SP + 2)) = ROM;
+	W16(LIN(cpu.ss, SP), STUBS + 4 * 0xF7);
+	W16(LIN(cpu.ss, SP + 2), ROM);
 	SETAX(l);
 	cpu.es = a >> 4;
 	SET16(cpu.esi, a & 15);

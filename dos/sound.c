@@ -29,7 +29,7 @@ static u32 dma_next(int c)              /* the next byte or word to the card; -1
 		return (u32)-1;
 	u32 a = c < 4 ? (u32)dma[c].page << 16 | dma[c].addr : (u32)(dma[c].page & 0xFE) << 16 | (u32)dma[c].addr << 1, b;
 	const u8 *p = linear(a);                /* an extender's buffer may be above 1 MB */
-	b = c < 4 ? *p : ((const u16p *)p)->v;
+	b = c < 4 ? *p : rd16(p);
 	dma[c].addr = (u16)(dma[c].addr + (dma[c].mode & 0x20 ? -1 : 1));
 	if (dma[c].count-- == 0) {
 		if (dma[c].mode & 0x10) {

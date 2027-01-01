@@ -338,13 +338,13 @@ static int set_mode(u32 m)
 		memset(mem + 0xB8000, 0, 0x8000);
 	}
 	M8(0x449) = (u8)m;
-	M16(0x44A) = v->cols;
-	M16(0x44C) = m == 0x13 ? 0xFA00 : m >= 0x0D ? (u16)(v->cols * v->rows * v->ch / 8 * 8) : 0x4000;
-	M16(0x44E) = 0;
+	W16(0x44A, v->cols);
+	W16(0x44C, m == 0x13 ? 0xFA00 : m >= 0x0D ? (u16)(v->cols * v->rows * v->ch / 8 * 8) : 0x4000);
+	W16(0x44E, 0);
 	memset(mem + 0x450, 0, 16);
 	M8(0x462) = 0;
 	M8(0x484) = (u8)(v->rows - 1);
-	M16(0x485) = v->ch;
+	W16(0x485, v->ch);
 	M8(0x466) = m == 4 || m == 5 ? 0x30 : 0x3F;     /* CGA's colour register */
 	fresh = dac_changed = 1;
 	return 1;
@@ -421,7 +421,7 @@ static void pset(int x, int y, u32 c)
 
 static void glyph(int col, int row, u32 ch, u32 colour, u32 back, int opaque)
 {
-	int h = M16(0x485);
+	int h = R16(0x485);
 	const u8 *f = fonts + (h == 8 ? 0 : h == 14 ? 2048 : 5632) + (ch & 0xFF) * (u32)h;
 	for (int y = 0; y < h; y++)
 		for (int x = 0; x < 8; x++)
@@ -434,7 +434,7 @@ static void glyph(int col, int row, u32 ch, u32 colour, u32 back, int opaque)
 /* lines of characters a..b, columns x0..x1: up by n (0: cleared), with colour c where they leave */
 static void scroll_up(int n, u32 c, int x0, int y0, int x1, int y1)
 {
-	int h = M16(0x485);
+	int h = R16(0x485);
 	for (int y = y0 * h; y < (y1 + 1) * h; y++)
 		for (int x = x0 * 8; x < (x1 + 1) * 8; x++)
 			pset(x, y, n && y + n * h < (y1 + 1) * h ? pget(x, y + n * h) : c);
@@ -443,7 +443,7 @@ static void scroll_up(int n, u32 c, int x0, int y0, int x1, int y1)
 static void tele(u32 c, u32 colour)
 {
 	u32 pos = 0x450 + 2u * M8(0x462);
-	int x = M8(pos), y = M8(pos + 1), cols = M16(0x44A), rows = M8(0x484) + 1;
+	int x = M8(pos), y = M8(pos + 1), cols = R16(0x44A), rows = M8(0x484) + 1;
 	switch (c) {
 	case 7: (void)Bconout(2, 7); return;
 	case 8: if (x) x--; break;
@@ -482,7 +482,7 @@ int vga_video(void)
 	case 0x08: SETAX(0); break;
 	case 0x09: case 0x0A: {
 		int x = M8(pos), y = M8(pos + 1);
-		for (u32 i = 0; i < CX && x + (int)i < M16(0x44A); i++)
+		for (u32 i = 0; i < CX && x + (int)i < R16(0x44A); i++)
 			glyph(x + (int)i, y, AL, BL, 0, kind() == CH256 || kind() == PL256);
 		break;
 	}
@@ -537,8 +537,8 @@ int vga_video(void)
 		}
 		break;
 	case 0x13: {
-		u32 save = M16(pos), attr = BL, a = LIN(cpu.es, BP);
-		M16(pos) = (u16)DX;
+		u32 save = R16(pos), attr = BL, a = LIN(cpu.es, BP);
+		W16(pos, (u16)DX);
 		for (u32 i = 0; i < CX; i++) {
 			u8 c = M8(a++);
 			if (AL & 2)
@@ -546,7 +546,7 @@ int vga_video(void)
 			tele(c, attr);
 		}
 		if (!(AL & 1))
-			M16(pos) = (u16)save;
+			W16(pos, (u16)save);
 		break;
 	}
 	default:

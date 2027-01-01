@@ -7,9 +7,7 @@
 #include <string.h>
 #include <osbind.h>
 #include "rundos.h"
-#ifdef __arm__
 #include "cpu86.h"
-#endif
 
 #define KEEP (2 * 1024 * 1024L)         /* left for TOS */
 
@@ -93,8 +91,8 @@ void xms_service(void)                  /* the far call INT 2Fh, 4310h gives out
 		xh[h - 1].used = 0;
 		break;
 	case 0x0B: {
-		u32 p = LIN(cpu.ds, SI), len = M32(p);
-		u8 *from = xms_place(M16(p + 4), M32(p + 6), len), *to = xms_place(M16(p + 10), M32(p + 12), len);
+		u32 p = LIN(cpu.ds, SI), len = R32(p);
+		u8 *from = xms_place(R16(p + 4), R32(p + 6), len), *to = xms_place(R16(p + 10), R32(p + 12), len);
 		if (!from) e = 0xA3;
 		else if (!to) e = 0xA5;
 		else memmove(to, from, len);
@@ -157,7 +155,7 @@ static void frame(void)                 /* the processor's page table does it: n
 {
 	unsigned long at[4];
 	for (int p = 0; p < 4; p++) at[p] = (unsigned long)epage(map[p]);
-#ifdef __arm__
+#ifdef CPU86_SOFT
 	cpu86_ems((unsigned int)(mem + FRAME * 16), (const unsigned int *)at);
 #else
 	(void)__x86_trap14((long)X_VMEMS, (long)(mem + FRAME * 16), (long)at);
@@ -281,8 +279,8 @@ int ems_service(void)
 		u32 a = LIN(cpu.es, DI);
 		for (n = 0, h = 0; h < NEH; h++)
 			if (eh[h].used) {
-				M16(a) = (u16)h;
-				M16(a + 2) = (u16)eh[h].pages;
+				W16(a, (u16)h);
+				W16(a + 2, (u16)eh[h].pages);
 				a += 4;
 				n++;
 			}
@@ -305,9 +303,9 @@ int ems_service(void)
 	case 0x50: {
 		u32 a = LIN(cpu.ds, SI);
 		for (n = CX; n-- && !e; a += 4) {
-			u32 p = M16(a + 2);
+			u32 p = R16(a + 2);
 			if (AL == 1) p = (p - FRAME) / 0x400;
-			e = one(p, M16(a), h);
+			e = one(p, R16(a), h);
 		}
 		break;
 	}
@@ -346,9 +344,9 @@ int ems_service(void)
 		break;
 	}
 	case 0x57: {
-		u32 a = LIN(cpu.ds, SI), len = M32(a);
-		u8 *from = eplace(M8(a + 4), M16(a + 5), M16(a + 7), M16(a + 9), len);
-		u8 *to = eplace(M8(a + 11), M16(a + 12), M16(a + 14), M16(a + 16), len);
+		u32 a = LIN(cpu.ds, SI), len = R32(a);
+		u8 *from = eplace(M8(a + 4), R16(a + 5), R16(a + 7), R16(a + 9), len);
+		u8 *to = eplace(M8(a + 11), R16(a + 12), R16(a + 14), R16(a + 16), len);
 		if (!from || !to) { e = 0x8A; break; }
 		if (AL == 0)
 			memmove(to, from, len);
@@ -363,18 +361,18 @@ int ems_service(void)
 	case 0x58:
 		if (!AL)
 			for (n = 0; n < 4; n++) {
-				M16(LIN(cpu.es, DI + 4 * n)) = (u16)(FRAME + n * 0x400);
-				M16(LIN(cpu.es, DI + 4 * n + 2)) = (u16)n;
+				W16(LIN(cpu.es, DI + 4 * n), (u16)(FRAME + n * 0x400));
+				W16(LIN(cpu.es, DI + 4 * n + 2), (u16)n);
 			}
 		SET16(cpu.ecx, 4);
 		break;
 	case 0x59:
 		if (AL == 1) { SET16(cpu.ebx, efree()); SET16(cpu.edx, emax); break; }
-		M16(LIN(cpu.es, DI)) = 1024;
-		M16(LIN(cpu.es, DI + 2)) = 0;
-		M16(LIN(cpu.es, DI + 4)) = 16;
-		M16(LIN(cpu.es, DI + 6)) = 0;
-		M16(LIN(cpu.es, DI + 8)) = 0;
+		W16(LIN(cpu.es, DI), 1024);
+		W16(LIN(cpu.es, DI + 2), 0);
+		W16(LIN(cpu.es, DI + 4), 16);
+		W16(LIN(cpu.es, DI + 6), 0);
+		W16(LIN(cpu.es, DI + 8), 0);
 		break;
 	default: e = 0x84; break;
 	}

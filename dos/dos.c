@@ -40,14 +40,14 @@ static u32 bigger(void)                 /* the largest free block; free neighbou
 {
 	u32 b = FIRST, best = 0;
 	for (;;) {
-		u32 a = b * 16, n = M16(a + 3);
-		while (!M16(a + 1) && M8(a) == 'M' && !M16((b + n + 1) * 16 + 1)) {
+		u32 a = b * 16, n = R16(a + 3);
+		while (!R16(a + 1) && M8(a) == 'M' && !R16((b + n + 1) * 16 + 1)) {
 			u32 c = (b + n + 1) * 16;
 			M8(a) = M8(c);
-			n += M16(c + 3) + 1u;
-			M16(a + 3) = (u16)n;
+			n += R16(c + 3) + 1u;
+			W16(a + 3, (u16)n);
 		}
-		if (!M16(a + 1) && n > best)
+		if (!R16(a + 1) && n > best)
 			best = n;
 		if (M8(a) != 'M')
 			return best;
@@ -57,15 +57,15 @@ static u32 bigger(void)                 /* the largest free block; free neighbou
 
 static void cut(u32 b, u32 n)           /* block b keeps n paragraphs, the rest is free */
 {
-	u32 a = b * 16, old = M16(a + 3);
+	u32 a = b * 16, old = R16(a + 3);
 	if (old <= n)
 		return;
 	u32 c = (b + n + 1) * 16;
 	M8(c) = M8(a);
-	M16(c + 1) = 0;
-	M16(c + 3) = (u16)(old - n - 1);
+	W16(c + 1, 0);
+	W16(c + 3, (u16)(old - n - 1));
 	M8(a) = 'M';
-	M16(a + 3) = (u16)n;
+	W16(a + 3, (u16)n);
 }
 
 static u32 alloc(u32 n, u32 owner)      /* the segment, or 0 */
@@ -73,8 +73,8 @@ static u32 alloc(u32 n, u32 owner)      /* the segment, or 0 */
 	u32 b = FIRST, found = 0, size = 0;
 	(void)bigger();
 	for (;;) {
-		u32 a = b * 16, k = M16(a + 3);
-		if (!M16(a + 1) && k >= n) {
+		u32 a = b * 16, k = R16(a + 3);
+		if (!R16(a + 1) && k >= n) {
 			int how = (int)(strategy & 3);
 			if (!found || (how == 1 && k < size) || how == 2) {
 				found = b;
@@ -92,13 +92,13 @@ static u32 alloc(u32 n, u32 owner)      /* the segment, or 0 */
 		found += size - n;
 	} else
 		cut(found, n);
-	M16(found * 16 + 1) = (u16)owner;
+	W16(found * 16 + 1, (u16)owner);
 	return found + 1;
 }
 
 static int block_ok(u32 seg)
 {
-	for (u32 b = FIRST;; b += M16(b * 16 + 3) + 1u) {
+	for (u32 b = FIRST;; b += R16(b * 16 + 3) + 1u) {
 		if (b + 1 == seg)
 			return 1;
 		if (M8(b * 16) != 'M')
@@ -112,9 +112,9 @@ static int resize(u32 seg, u32 n, u32 *most)
 		return 9;
 	u32 a = (seg - 1) * 16;
 	(void)bigger();
-	u32 have = M16(a + 3), all = have;
-	if (M8(a) == 'M' && !M16((seg + have) * 16 + 1))
-		all += M16((seg + have) * 16 + 3) + 1u;
+	u32 have = R16(a + 3), all = have;
+	if (M8(a) == 'M' && !R16((seg + have) * 16 + 1))
+		all += R16((seg + have) * 16 + 3) + 1u;
 	*most = all;
 	if (n > all) {
 		n = all;                                /* DOS gives what there is, and says so */
@@ -125,7 +125,7 @@ static int resize(u32 seg, u32 n, u32 *most)
 	if (all > have && n > have) {
 		u32 c = (seg + have) * 16;
 		M8(a) = M8(c);
-		M16(a + 3) = (u16)all;
+		W16(a + 3, (u16)all);
 	}
 	cut(seg - 1, n);
 	return r;
@@ -133,9 +133,9 @@ static int resize(u32 seg, u32 n, u32 *most)
 
 static void free_all(u32 owner)
 {
-	for (u32 b = FIRST;; b += M16(b * 16 + 3) + 1u) {
-		if (M16(b * 16 + 1) == owner)
-			M16(b * 16 + 1) = 0;
+	for (u32 b = FIRST;; b += R16(b * 16 + 3) + 1u) {
+		if (R16(b * 16 + 1) == owner)
+			W16(b * 16 + 1, 0);
 		if (M8(b * 16) != 'M')
 			break;
 	}
@@ -215,8 +215,8 @@ static int device(const char *p)        /* CON, NUL ... in any directory */
 	return D_FILE;
 }
 
-static u8 *jft(void) { return PTR(M16(psp * 16 + 0x36), M16(psp * 16 + 0x34)); }
-static u32 jft_n(void) { return M16(psp * 16 + 0x32); }
+static u8 *jft(void) { return PTR(R16(psp * 16 + 0x36), R16(psp * 16 + 0x34)); }
+static u32 jft_n(void) { return R16(psp * 16 + 0x32); }
 
 static struct sft *file(u32 h)
 {
@@ -380,18 +380,18 @@ static void make_psp(u32 seg, u32 n, u32 env, const u8 *tail, u32 parent)
 	memset(mem + a, 0, 256);
 	M8(a) = 0xCD;
 	M8(a + 1) = 0x20;
-	M16(a + 2) = (u16)(seg + n);
+	W16(a + 2, (u16)(seg + n));
 	M8(a + 5) = 0x9A;                       /* CP/M's far call: to an INT 21h */
-	M16(a + 6) = 0x0050;
-	M16(a + 8) = (u16)seg;
+	W16(a + 6, 0x0050);
+	W16(a + 8, (u16)seg);
 	memcpy(mem + a + 0x0A, mem + 0x22 * 4, 12);     /* vectors 22h to 24h */
-	M16(a + 0x16) = (u16)parent;
+	W16(a + 0x16, (u16)parent);
 	memset(mem + a + 0x18, 0xFF, 20);
-	M16(a + 0x2C) = (u16)env;
-	M16(a + 0x32) = 20;
-	M16(a + 0x34) = 0x18;
-	M16(a + 0x36) = (u16)seg;
-	M32(a + 0x38) = 0xFFFFFFFF;
+	W16(a + 0x2C, (u16)env);
+	W16(a + 0x32, 20);
+	W16(a + 0x34, 0x18);
+	W16(a + 0x36, (u16)seg);
+	W32(a + 0x38, 0xFFFFFFFF);
 	M8(a + 0x50) = 0xCD;
 	M8(a + 0x51) = 0x21;
 	M8(a + 0x52) = 0xCB;
@@ -501,7 +501,7 @@ static int load(const char *name, int mode, u32 envseg, const u8 *tail, u32 pb)
 	} else
 		image = (u32)size;
 
-	u32 at = M16(pb), by = M16(pb + 2);     /* an overlay's; it may be loaded over them */
+	u32 at = R16(pb), by = R16(pb + 2);     /* an overlay's; it may be loaded over them */
 	if (mode == 3) {
 		base = at;
 		(void)Fseek((long)head, (short)h, 0);
@@ -512,7 +512,7 @@ static int load(const char *name, int mode, u32 envseg, const u8 *tail, u32 pb)
 			(void)Fclose((short)h);
 			return 11;
 		}
-		const u8 *src = mem + (envseg ? envseg : client_psp && client_psp == psp ? client_env : M16(psp * 16 + 0x2C)) * 16;
+		const u8 *src = mem + (envseg ? envseg : client_psp && client_psp == psp ? client_env : R16(psp * 16 + 0x2C)) * 16;
 		u32 len = 0;
 		while (src[len] || src[len + 1])
 			len++;
@@ -528,12 +528,12 @@ static int load(const char *name, int mode, u32 envseg, const u8 *tail, u32 pb)
 			n = most;
 		if (!env || most < need + (exe ? H(10) : 16) || !(seg = alloc(n, 8))) {
 			if (env)
-				M16((env - 1) * 16 + 1) = 0;
+				W16((env - 1) * 16 + 1, 0);
 			(void)Fclose((short)h);
 			return 8;
 		}
-		M16((env - 1) * 16 + 1) = (u16)seg;     /* both belong to the new program */
-		M16((seg - 1) * 16 + 1) = (u16)seg;
+		W16((env - 1) * 16 + 1, (u16)seg);     /* both belong to the new program */
+		W16((seg - 1) * 16 + 1, (u16)seg);
 		const char *b = name;
 		for (const char *q = name; *q; q++)
 			if (*q == '\\' || *q == ':')
@@ -558,7 +558,7 @@ static int load(const char *name, int mode, u32 envseg, const u8 *tail, u32 pb)
 			for (u32 i = 0; i < k; i++) {
 				u32 o = (u32)(r[4 * i] | r[4 * i + 1] << 8), s = (u32)(r[4 * i + 2] | r[4 * i + 3] << 8);
 				u32 a = LIN(to + s, o);
-				M16(a) = (u16)(M16(a) + base);
+				W16(a, (u16)(R16(a) + base));
 			}
 			nrel -= k;
 		}
@@ -578,14 +578,14 @@ static int load(const char *name, int mode, u32 envseg, const u8 *tail, u32 pb)
 		ss = cs = seg;
 		sp = n >= 0x1000 ? 0xFFFE : n * 16 - 2;
 		ip = 0x100;
-		M16(LIN(ss, sp)) = 0;
+		W16(LIN(ss, sp), 0);
 	}
 	if (mode == 1) {
-		M16(pb + 14) = (u16)(sp - 2);
-		M16(pb + 16) = (u16)ss;
-		M16(LIN(ss, sp - 2)) = 0;
-		M16(pb + 18) = (u16)ip;
-		M16(pb + 20) = (u16)cs;
+		W16(pb + 14, (u16)(sp - 2));
+		W16(pb + 16, (u16)ss);
+		W16(LIN(ss, sp - 2), 0);
+		W16(pb + 18, (u16)ip);
+		W16(pb + 20, (u16)cs);
 		psp = seg;
 		return 0;
 	}
@@ -659,7 +659,7 @@ static int finish(u32 code, u32 how, u32 keep)          /* the running program e
 u32 dos_psp(void)
 {
 	client_psp = psp;
-	client_env = M16(psp * 16 + 0x2C);
+	client_env = R16(psp * 16 + 0x2C);
 	return psp;
 }
 u32 dos_alloc(u32 n, u32 *most)
@@ -671,7 +671,7 @@ u32 dos_alloc(u32 n, u32 *most)
 void dos_free(u32 seg)
 {
 	if (block_ok(seg))
-		M16((seg - 1) * 16 + 1) = 0;
+		W16((seg - 1) * 16 + 1, 0);
 }
 int dos_resize(u32 seg, u32 n, u32 *most) { return !resize(seg, n, most) && n <= *most; }
 void dos_exit(u32 code)
@@ -689,7 +689,7 @@ static int exec(void)
 	static u8 t[130];
 	static char prog[160];
 	if (mode != 3) {
-		tail = PTR(M16(pb + 4), M16(pb + 2));
+		tail = PTR(R16(pb + 4), R16(pb + 2));
 		const char *b = name;
 		for (const char *q = name; *q; q++)
 			if (*q == '\\' || *q == ':')
@@ -727,7 +727,7 @@ static int exec(void)
 		}
 		Fsetdta((_DTA *)PTR(dta_s, dta_o));
 	}
-	return load(name, mode, mode == 3 ? 0 : M16(pb), tail, pb);
+	return load(name, mode, mode == 3 ? 0 : R16(pb), tail, pb);
 }
 
 /* ---- INT 21h ------------------------------------------------------------------------------------------ */
@@ -892,10 +892,10 @@ static int fcb_found(u32 o)             /* the answer of a search, as a block in
 	t[0] = (u8)(f[0] ? f[0] : drive + 1);   /* then a directory entry */
 	t[12] = (u8)d.dta_attribute;
 	memset(t + 13, 0, 10);
-	((u16p *)(t + 23))->v = (u16)d.dta_time;
-	((u16p *)(t + 25))->v = (u16)d.dta_date;
-	((u16p *)(t + 27))->v = 0;
-	((u32p *)(t + 29))->v = (u32)d.dta_size;
+	wr16(t + 23, (u16)d.dta_time);
+	wr16(t + 25, (u16)d.dta_date);
+	wr16(t + 27, 0);
+	wr32(t + 29, (u32)d.dta_size);
 	return 0;
 }
 
@@ -907,10 +907,12 @@ static u32 by_fcb(u32 fn)
 		return (u32)fcb_found(LIN(dta_s, dta_o));
 	if (f[0] == 0xFF)
 		f += 7;
-#define F16(o) (((u16p *)(f + (o)))->v)
-#define F32(o) (((u32p *)(f + (o)))->v)
-	short h = (short)F16(24);
-	u32 rs = F16(14) ? F16(14) : 128;
+#define FR16(o) rd16(f + (o))
+#define FR32(o) rd32(f + (o))
+#define FW16(o, v) wr16(f + (o), (v))
+#define FW32(o, v) wr32(f + (o), (v))
+	short h = (short)FR16(24);
+	u32 rs = FR16(14) ? FR16(14) : 128;
 	switch (fn) {
 	case 0x0F: case 0x16: {
 		fcb_path(f, p);
@@ -922,20 +924,20 @@ static u32 by_fcb(u32 fn)
 		_DOSTIME t;
 		if (!f[0])
 			f[0] = (u8)(drive + 1);
-		F16(12) = 0;
-		F16(14) = 128;
-		F32(16) = (u32)Fseek(0, (short)r, 2);
+		FW16(12, 0);
+		FW16(14, 128);
+		FW32(16, (u32)Fseek(0, (short)r, 2));
 		(void)Fdatime(&t, (short)r, 0);
-		F16(20) = t.date;
-		F16(22) = t.time;
-		F16(24) = (u16)r;
-		F16(26) = 0x4346;                       /* ours: open */
+		FW16(20, t.date);
+		FW16(22, t.time);
+		FW16(24, (u16)r);
+		FW16(26, 0x4346);                       /* ours: open */
 		return 0;
 	}
 	case 0x10:
-		if (F16(26) == 0x4346)
+		if (FR16(26) == 0x4346)
 			(void)Fclose(h);
-		F16(26) = 0;
+		FW16(26, 0);
 		return 0;
 	case 0x13: {
 		static _DTA d;
@@ -959,17 +961,17 @@ static u32 by_fcb(u32 fn)
 		long r = Fopen(p, 0);
 		if (r < 0)
 			return 0xFF;
-		F32(33) = ((u32)Fseek(0, (short)r, 2) + rs - 1) / rs;
+		FW32(33, ((u32)Fseek(0, (short)r, 2) + rs - 1) / rs);
 		(void)Fclose((short)r);
 		return 0;
 	}
-	case 0x24: F32(33) = F16(12) * 128u + f[32]; return 0;
+	case 0x24: FW32(33, FR16(12) * 128u + f[32]); return 0;
 	}
 	/* reading and writing: one record, or CX of them */
-	if (F16(26) != 0x4346)
+	if (FR16(26) != 0x4346)
 		return 1;
 	int seq = fn == 0x14 || fn == 0x15, block = fn >= 0x27, wr = fn == 0x15 || fn == 0x22 || fn == 0x28;
-	u32 rec = seq ? F16(12) * 128u + f[32] : F32(33), n = block ? CX : 1, a = LIN(dta_s, dta_o);
+	u32 rec = seq ? FR16(12) * 128u + f[32] : FR32(33), n = block ? CX : 1, a = LIN(dta_s, dta_o);
 	long want = (long)(n * rs), got;
 	if (want > (long)(0x100000 - a))
 		want = (long)(0x100000 - a);
@@ -986,20 +988,20 @@ static u32 by_fcb(u32 fn)
 	u32 done = ((u32)got + (wr ? 0 : rs - 1)) / rs;
 	if (block) {
 		SET16(cpu.ecx, done);
-		F32(33) = rec + done;
+		FW32(33, rec + done);
 	}
 	if (block || seq) {
 		rec += done;
-		F16(12) = (u16)(rec / 128);
+		FW16(12, (u16)(rec / 128));
 		f[32] = (u8)(rec % 128);
 	} else {
-		F16(12) = (u16)(rec / 128);
+		FW16(12, (u16)(rec / 128));
 		f[32] = (u8)(rec % 128);
 	}
 	if (wr) {
 		u32 end = (u32)Fseek(0, h, 1);
-		if (end > F32(16))
-			F32(16) = end;
+		if (end > FR32(16))
+			FW32(16, end);
 	}
 	return got == want ? 0 : wr ? 1 : got % (long)rs ? 3 : 1;
 }
@@ -1084,8 +1086,8 @@ static int dos21(void)
 		break;
 	case 0x19: SETAL(drive); break;
 	case 0x1A: set_dta(cpu.ds, DX); break;
-	case 0x25: M16(4 * AL) = (u16)DX; M16(4 * AL + 2) = (u16)cpu.ds; break;
-	case 0x26: make_psp(DX, 0x1000, M16(psp * 16 + 0x2C), mem + psp * 16 + 0x80, psp); break;
+	case 0x25: W16(4 * AL, (u16)DX); W16(4 * AL + 2, (u16)cpu.ds); break;
+	case 0x26: make_psp(DX, 0x1000, R16(psp * 16 + 0x2C), mem + psp * 16 + 0x80, psp); break;
 	case 0x29: {
 		const char *s0 = (const char *)PTR(cpu.ds, SI), *s = s0;
 		u8 *b = PTR(cpu.es, DI), was = b[0];
@@ -1123,7 +1125,7 @@ static int dos21(void)
 		else if (AL == 6) { SET16(cpu.ebx, 0x0005); SET16(cpu.edx, 0); }
 		break;
 	case 0x34: cpu.es = DATA; SET16(cpu.ebx, 0x10); break;          /* "in DOS": always 0 */
-	case 0x35: SET16(cpu.ebx, M16(4 * AL)); cpu.es = M16(4 * AL + 2); break;
+	case 0x35: SET16(cpu.ebx, R16(4 * AL)); cpu.es = R16(4 * AL + 2); break;
 	case 0x36: {
 		_DISKINFO d;
 		if (Dfree(&d, (short)DL) < 0) {
@@ -1279,7 +1281,7 @@ static int dos21(void)
 	case 0x49:
 		if (!block_ok(cpu.es & 0xFFFF))
 			return fail(9);
-		M16(((cpu.es & 0xFFFF) - 1) * 16 + 1) = 0;
+		W16(((cpu.es & 0xFFFF) - 1) * 16 + 1, 0);
 		set_carry(0);
 		break;
 	case 0x4A: {
@@ -1313,8 +1315,8 @@ static int dos21(void)
 	case 0x52: cpu.es = DATA; SET16(cpu.ebx, 0x26); break;
 	case 0x54: SETAL(verify); break;
 	case 0x55:                              /* undocumented: a child at DX, up to segment SI, which runs from now on (Phar Lap 286) */
-		make_psp(DX, 0, M16(psp * 16 + 0x2C), mem + psp * 16 + 0x80, psp);
-		M16(DX * 16 + 2) = (u16)SI;
+		make_psp(DX, 0, R16(psp * 16 + 0x2C), mem + psp * 16 + 0x80, psp);
+		W16(DX * 16 + 2, (u16)SI);
 		inherit(DX);
 		psp = DX;
 		break;
@@ -1376,7 +1378,7 @@ static int dos21(void)
 			b[0] = 1;
 			b[1] = 38;
 			b[3] = 1;
-			M16(LIN(cpu.es, DI + 5)) = 437;
+			W16(LIN(cpu.es, DI + 5), 437);
 			b[7 + 2] = '$'; b[7 + 7] = ','; b[7 + 9] = '.'; b[7 + 11] = '-'; b[7 + 13] = ':'; b[7 + 16] = 2;
 			return result(0);
 		}
@@ -1404,9 +1406,9 @@ static int dos21(void)
 		u8 *old = jft();
 		memset(mem + s * 16, 0xFF, PARA(n) * 16);
 		memcpy(mem + s * 16, old, jft_n());
-		M16(psp * 16 + 0x32) = (u16)n;
-		M16(psp * 16 + 0x34) = 0;
-		M16(psp * 16 + 0x36) = (u16)s;
+		W16(psp * 16 + 0x32, (u16)n);
+		W16(psp * 16 + 0x34, 0);
+		W16(psp * 16 + 0x36, (u16)s);
 		return result(0);
 	}
 	case 0x68: return file(BX) ? result(0) : fail(6);
@@ -1501,7 +1503,7 @@ void dos_low(u32 kb)
 {
 	static u32 seg;
 	if (seg)
-		M16((seg - 1) * 16 + 1) = 0;
+		W16((seg - 1) * 16 + 1, 0);
 	seg = kb ? alloc(kb * 64, 8) : 0;
 }
 void dos_drive(int d) { (void)Dsetdrv((short)d); drive = d; }
@@ -1527,11 +1529,11 @@ void dos_init(const char *prog, const char *tail, char **env)
 	u32 a = FIRST * 16;
 	drive = Dgetdrv();
 	M8(a) = 'Z';
-	M16(a + 1) = 0;
-	M16(a + 3) = TOP - FIRST - 1;
+	W16(a + 1, 0);
+	W16(a + 3, TOP - FIRST - 1);
 
 	/* the list of lists: few look, and mostly for the first memory block */
-	M16(DATA * 16 + 0x24) = FIRST;
+	W16(DATA * 16 + 0x24, FIRST);
 	M8(DATA * 16 + 0x26 + 0x20) = 26;
 	M8(DATA * 16 + 0x26 + 0x21) = 26;
 
@@ -1539,7 +1541,7 @@ void dos_init(const char *prog, const char *tail, char **env)
 	psp = 0;
 	u32 shell = alloc(16 + 64, 8), e = shell * 16 + 256;
 	static const int dev[5] = { D_CON, D_CON, D_CON, D_AUX, D_PRN };
-	M16((shell - 1) * 16 + 1) = (u16)shell;
+	W16((shell - 1) * 16 + 1, (u16)shell);
 	static const u8 none[2];
 	make_psp(shell, 80, shell + 16, none, shell);
 	for (int i = 0; i < 5; i++) {
