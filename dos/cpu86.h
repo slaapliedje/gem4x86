@@ -27,6 +27,10 @@ void cpu86_ems(unsigned int v, const unsigned int *p);
 /* The memory that protected-mode programs may reach, where a host, not TOS, has it (dos4v4): set before the first
  * cpu86_run, TOS's _membot and phystop aren't asked */
 void cpu86_bounds(unsigned int lo, unsigned int hi);
+/* x86jit.c, with CPU86_JIT: the block cache on (1, the default) or off; its counts (blocks and records made,
+ * instructions run by records, of those by exec1) */
+void cpu86_jit(int on);
+void cpu86_jit_stats(unsigned long *s);
 
 /* what it needs from its runner: the 200 Hz timer */
 unsigned int hz200(void);

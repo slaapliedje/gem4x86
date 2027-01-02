@@ -72,6 +72,13 @@ static u32 ldt[VM_NLDT][2];             /* the program's descriptors, as X_VMLDT
 #define COLD __attribute__((cold, noinline))
 
 static u32 ram_lo, ram_hi;              /* the runner's memory, for protected mode */
+#ifdef CPU86_JIT                        /* x86jit.c: the 256-byte lines below 1088 KB that hold translated code */
+static u8 jline[0x110000 >> 8];
+static void jit_wrote(void);
+#define JIT_WROTE(lin, n) do { if (jline[(lin) >> 8] | jline[((lin) + (u32)(n) - 1) >> 8]) jit_wrote(); } while (0)
+#else
+#define JIT_WROTE(lin, n) ((void)0)
+#endif
 static u32 lres, lcv, lazy;             /* lazy: the arithmetic flags come from lres and lcv */
 static int ltop;                        /* 7, 15 or 31 */
 static int msz, asz, segov, rep;        /* this instruction's operand and address size, override, F2 or F3 */
@@ -228,6 +235,8 @@ static void wr_high(u32 lin, int n, u32 v)
 	}
 	for (int i = 0; i < n; i++) {
 		u32 a = lin + (u32)i;
+		if (a < 0x110000u)
+			JIT_WROTE(a, 1);
 		*(a < 0x110000u ? at(a) : host(a, 1, 1)) = (u8)(v >> (8 * i));
 	}
 }
@@ -256,6 +265,7 @@ static void wrlin(u32 lin, int n, u32 v)
 		wr_high(lin, n, v);
 		return;
 	}
+	JIT_WROTE(lin, n);
 	if (!pg[lin >> 12] || !pg[(lin + (u32)n - 1) >> 12]) {
 		vga_wrn(lin, n, v);
 		return;
@@ -1802,6 +1812,11 @@ static void timing(void)
 	}
 }
 
+#ifdef CPU86_JIT
+#define CPU86_JIT_HERE
+#include "x86jit.c"
+#endif
+
 #ifndef CPU86_TEST
 void cpu86_bounds(unsigned int lo, unsigned int hi) { ram_lo = lo; ram_hi = hi; }
 
@@ -1837,6 +1852,21 @@ long cpu86_run(struct vm86 *u)
 		store(u);
 		return j - LEAVE;
 	}
+#ifdef CPU86_JIT
+	jit_flush();                            /* (the runner may have written the program's code) */
+	if (jit_on)
+		for (;;) {
+			if (pm || flat || pe) {
+				if (++check >= CHECK) {
+					check = 0;
+					timing();
+				}
+				ins_tick++;
+				exec1();
+			} else
+				jit_block();
+		}
+#endif
 	for (;;) {
 		if (++check >= CHECK) {
 			check = 0;
